@@ -1,0 +1,139 @@
+{
+ "pulled_utc": "2026-11-26T20:25:54Z",
+ "stamp": "2026-11-26T2025Z",
+ "seconds": 102.5,
+ "run": "https://github.com/wfco223/Liquidity-rewards/actions/runs/45890966864",
+ "reads": {
+  "activities": "GET https://api.polymarket.us/v1/portfolio/activities limit=100 sortOrder=SORT_ORDER_DESCENDING, no type filter",
+  "earnings": "GET /v1/incentives/earnings startDate=2025-01-01 pageSize=500"
+ },
+ "activities": {
+  "pages": 150,
+  "raw_rows": 14983,
+  "duplicates": 0,
+  "complete": true,
+  "stopped": "the exchange said eof",
+  "eof_flag": true,
+  "page_size": 100,
+  "rows": 14983,
+  "by_type": {
+   "ACTIVITY_TYPE_POSITION_RESOLUTION": 297,
+   "ACTIVITY_TYPE_TRADE": 14487,
+   "ACTIVITY_TYPE_TRANSFER": 103,
+   "ACTIVITY_TYPE_ACCOUNT_WITHDRAWAL": 47,
+   "ACTIVITY_TYPE_REFERRAL_BONUS": 4,
+   "ACTIVITY_TYPE_ACCOUNT_DEPOSIT": 45
+  },
+  "first_utc": "2025-12-16T21:32:03.613120005Z",
+  "last_utc": "2026-11-26T18:48:49.542723634Z"
+ },
+ "earnings": {
+  "host": "https://api.polymarket.us",
+  "start": "2025-01-01",
+  "pages": 1,
+  "complete": true,
+  "stopped": "no further page token",
+  "errors_before": [
+   "https://api.prod.polymarketexchange.com: error on page 1: /v1/incentives/earnings -> HTTP 401: missing bearer token (0 rows)"
+  ],
+  "starts_tried": [
+   {
+    "start": "2025-01-01",
+    "rows": 13215,
+    "stopped": "no further page token"
+   }
+  ],
+  "rows": 13215,
+  "first_date": "2026-07-01",
+  "last_date": "2026-11-24",
+  "paid_usd": 17656.62
+ },
+ "snapshot": {
+  "positions_read": {
+   "pages": 1,
+   "n": 155,
+   "eof": true,
+   "ended": true
+  },
+  "complete": true,
+  "errors": []
+ },
+ "files": [
+  {
+   "file": "activities-0001.jsonl.gz",
+   "bytes": 1036559,
+   "sha256": "c2ff8cb17b4a949d404e5b3a28e778f0537f126cef836d40b24bdad099077bed",
+   "rows": 2000
+  },
+  {
+   "file": "activities-0002.jsonl.gz",
+   "bytes": 1146214,
+   "sha256": "049fef40702e7b8e2be150a3c2f3b04f2a4e1f42ef3a430dafc86684b3d42d1a",
+   "rows": 2000
+  },
+  {
+   "file": "activities-0003.jsonl.gz",
+   "bytes": 1138205,
+   "sha256": "c956f79491c533c2a6cd35e117dfbbd5fc9f183870ed449dcff8e8d9c2580e2c",
+   "rows": 2000
+  },
+  {
+   "file": "activities-0004.jsonl.gz",
+   "bytes": 1087433,
+   "sha256": "b4d2da55760b8afc9bd570bf10f440ecc73881588a9f760a3aa209b7c76f9125",
+   "rows": 2000
+  },
+  {
+   "file": "activities-0005.jsonl.gz",
+   "bytes": 1153816,
+   "sha256": "ab6a3fd085c4d628edf94a36dd49a9a1737e2912c918fd58f8e102204ac5d89c",
+   "rows": 2000
+  },
+  {
+   "file": "activities-0006.jsonl.gz",
+   "bytes": 1133244,
+   "sha256": "91b458f3b0c2db1c92a6a8d04cdbf49ae3a544c286355874fb316e593af00ac4",
+   "rows": 2000
+  },
+  {
+   "file": "activities-0007.jsonl.gz",
+   "bytes": 985712,
+   "sha256": "94b9866cb432a13774552c4bf849db7d21feabf48b3f8f45e8aa199ef22c5454",
+   "rows": 2000
+  },
+  {
+   "file": "activities-0008.jsonl.gz",
+   "bytes": 482741,
+   "sha256": "b1b1dda492d2e86c1357fe4cc958b938d32e2444d7a8e87d8efe614a319d8d9b",
+   "rows": 983
+  },
+  {
+   "file": "activities.csv",
+   "bytes": 6135266,
+   "sha256": "7936ea68c846e84e17706bd25e1c5a9724e67018c45fa23bbbb629b00a4527a8",
+   "rows": 14983
+  },
+  {
+   "file": "earnings.jsonl.gz",
+   "bytes": 94122,
+   "sha256": "6de18630ff2883de7a78cb785c4b5ce342d089d90bf4863259e9536d98884626",
+   "rows": 13215
+  },
+  {
+   "file": "earnings.csv",
+   "bytes": 976411,
+   "sha256": "d2590a4c2d045adb68d7cb4eb4838eace971a312e0ee987b2b6cea95b2e45aa5",
+   "rows": 13215
+  },
+  {
+   "file": "positions.json.gz",
+   "bytes": 22797,
+   "sha256": "89ad7737b06e9fa99ed2b2a43a70f3603dc78552656459ff3a7305281f846dd4"
+  },
+  {
+   "file": "balances.json",
+   "bytes": 547,
+   "sha256": "b9618980b2f69281a1b39a8ac3173af41fd72c773905d2ef7bf36c0f8473dfc2"
+  }
+ ]
+}
