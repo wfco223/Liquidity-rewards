@@ -9,6 +9,8 @@ answers three GETs on a port of its own:
     /live/data.json      what changed since the version the page holds
     /live/book.json?s=   one market's book, best levels first
     /live/spots.json     where an order would earn (recorder/spots.py)
+    /live/mine.json      the account's own orders (recorder/mine.py); only
+                         with a key set — never in the open
     /health              "ok" (the platform's health check)
 
 The page asks once a second. Each answer carries a version number; the
@@ -107,6 +109,7 @@ class Live:
         # for "where to rest" (recorder/spots.py): the best prices and
         # trades of the last hours, and each market's price step
         self.hist = History()
+        self.on_book = None       # called (slug, seconds) after a book changed (recorder/mine.py)
         self.tick: dict[str, float] = {}
         self._rate: collections.deque = collections.deque()     # [second, changes]
 
@@ -151,6 +154,8 @@ class Live:
                 self.tick[slug] = 0.001 if fine else self.tick.get(slug, 0.01)
             now_best = self.books.best(slug)
             self.hist.see_touch(slug, ms, now_best[0][0], now_best[1][0])
+            if self.on_book is not None:
+                self.on_book(slug, ms / 1000.0)
             if t == "d":
                 row["changes"] += 1
                 self.changes += 1
@@ -239,7 +244,8 @@ class Server:
     four paths, one answer a connection."""
 
     def __init__(self, live: Live, status=None, password: str = "", note: str = "",
-                 spots=None):
+                 spots=None, mine=None):
+        self.mine = mine
         self.live = live
         self.status = status or (lambda: {})
         self.spots = spots
@@ -308,6 +314,14 @@ class Server:
             return 200, b"ok", "text/plain", False
         if path in ("/", "/live", "/index.html"):
             return 200, self.page, "text/html; charset=utf-8", gz_ok
+        if path == "/live/mine.json":
+            # the account's own orders: never without a key, whatever else is open
+            if not self.password or self.mine is None:
+                return 404, b'{"ok":false,"note":"not on"}', "application/json", False
+            if not allowed(headers, query, self.password):
+                return 401, b'{"ok":false,"note":"key"}', "application/json", False
+            return (200, json.dumps(self.mine(), separators=(",", ":")).encode(),
+                    "application/json", gz_ok)
         if path in ("/live/data.json", "/live/book.json", "/live/spots.json"):
             if not allowed(headers, query, self.password):
                 return 401, b'{"ok":false,"note":"key"}', "application/json", False

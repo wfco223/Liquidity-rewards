@@ -52,8 +52,53 @@ the book stood still (`recorder/spots.py`; the same arithmetic as
   day, and what it costs to get out at once (trading back, or trading
   the other party of a two-outcome event and holding both). All on the
   books as they stand, before fees.
+- The number shown is TIME-WEIGHTED (owner, 2026-12-21: "the number that
+  should be showing to me is ... time weighted, this is what things are
+  looking like over some relevant period ... the ups and downs of what you
+  could be earning, and then the average ... daily rate"): one reading a
+  minute of what the order would earn, kept six hours (`spots.Past`); the
+  row shows the average over the last 6 hours (or the last hour, or the
+  book now), the lowest and highest reading, and the part of the time it
+  earned at all. The history starts when the server starts.
 - It is an estimate, not a promise: no correction factor, no fill model.
 - `RECORDER_TERMS=0` turns the reads off.
+
+### The "My orders" tab
+
+The account's own resting orders (owner, 2026-12-21: "Can you code the
+recorder to keep track of the bids / asks I place"; "each time I place
+one, the recorder should estimate the rewards rate that it then validates
+against the official api when that info comes out"). `recorder/mine.py`,
+read-only: two signed GETs, the open-orders list and the earnings list,
+and a test holds the file to those two.
+
+- On only with the live page on, the exchange keys set AND a page key
+  (`DASH_PASSWORD`) set: the orders are never served in the open.
+  `RECORDER_MINE=0` turns it off.
+- The open list is read every 20 seconds. An order is "placed" at the
+  read that first shows it and "left the list" at the read that no longer
+  does; the list does not say whether it filled or was cancelled.
+- PREDICTED (before the fact), once, when the order is first seen: the
+  time-weighted average of what that order — its price, its size — would
+  have earned over the hour and the six hours BEFORE it. The book at the
+  moment of placing is kept in the record but not shown (owner,
+  2026-12-21: "we don't need the moment I place the order") (owner: "what the prediction should be is kind of a
+  weighted average of what the market looks like over some window prior
+  to the order"). An order that was resting before the server started has
+  no "before" on record.
+- MEASURED (after the fact), while it rests: the same arithmetic on the
+  book as it really stood, added up from one book change to the next (not
+  from samples), per market per hour. Nothing across a gap of more than
+  five minutes in the open-list reads, or while the feed is stale.
+- "Predicted against measured" grades each way of predicting over the
+  orders that rested ten minutes or more; "Measured against paid" holds
+  the measurement to the exchange's own rows.
+- The exchange's payout rows are read every 30 minutes and shown per day
+  beside the estimate: paid, estimate, and paid ÷ estimate over the
+  markets posted so far. A day is 00:00-24:00 UTC, an assumption until a
+  paid day confirms it.
+- Nothing of this goes to GitHub (the repository is public). The state is
+  a file on the container's disk; a new deployment starts it again.
 
 ## Reading status.json
 

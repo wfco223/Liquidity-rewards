@@ -30,12 +30,17 @@ a day if the book stood still all day, which it does not.
 from __future__ import annotations
 
 import collections
+from array import array
 
 EPS = 1e-9
 HIST_KEEP_MS = 6 * 3600 * 1000
 HIST_MAX = 4000
 STABLE_RANGE_C = 1.0          # the midpoint moved 1c or less in the window
 STABLE_MOVES = 4              # and a best price changed 4 times or fewer
+GRID = (50.0, 100.0, 250.0, 500.0, 1000.0)    # the page's order sizes
+PAST_EVERY_S = 60.0           # one reading a minute
+PAST_KEEP = 360               # six hours of them
+WINDOWS = (("1h", 3600.0), ("6h", 6 * 3600.0))
 
 
 def levels_of(side: dict, best_high: bool) -> list[tuple[float, float]]:
@@ -149,6 +154,66 @@ def market_spots(bids: dict, asks: dict, tick: float, term: dict, stake_usd: flo
     return out
 
 
+def own_estimates(bids: dict, asks: dict, tick: float, term: dict, mine: list[dict]) -> list[dict]:
+    """What orders that ALREADY rest in this book earn now. `mine` is the
+    account's orders in this market: {"id", "side" ("bid"/"ask"), "price",
+    "qty"}. The book holds them already, so nothing is added; a level the
+    book shows smaller than our own size there (the list ran ahead of the
+    book) is taken at our size. Returns one dict an order: share, est_day,
+    pays, and `why` in words when it earns nothing."""
+    b, a = levels_of(bids, True), levels_of(asks, False)
+    target, df, ms = term["target"], term["df"], term.get("max_spread") or 0.0
+    side_pool = term.get("side_pool") or 0.0
+    out = []
+    if not b or not a:
+        return [{"id": o["id"], "share": 0.0, "est_day": 0.0, "pays": False,
+                 "why": "one side of the book is empty"} for o in mine]
+    mid = (b[0][0] + a[0][0]) / 2
+    sides = {}
+    for name, lv, buy in (("bid", b, True), ("ask", a, False)):
+        own = {}
+        for o in mine:
+            if o["side"] == name:
+                key = round(o["price"] / tick)
+                own[key] = own.get(key, 0.0) + o["qty"]
+        merged = {round(p / tick): q for p, q in lv}
+        for key, q in own.items():
+            merged[key] = max(merged.get(key, 0.0), q)
+        full = sorted(((k * tick, q) for k, q in merged.items()), key=lambda x: -x[0] if buy else x[0])
+        band = in_band(full, mid, ms)
+        have = sum(q for _p, q in band)
+        weights, cum, denom = {}, 0.0, 0.0
+        if band:
+            best = band[0][0]
+            for p, q in band:
+                w = df ** round(abs(best - p) / tick)
+                weights[round(p / tick)] = w
+                denom += q * w
+                cum += q
+                if cum >= target - EPS:
+                    break
+        sides[name] = {"have": have, "weights": weights, "denom": denom,
+                       "band": {round(p / tick) for p, _q in band}}
+    pays = sides["bid"]["have"] >= target - EPS and sides["ask"]["have"] >= target - EPS
+    for o in mine:
+        sd = sides[o["side"]]
+        key = round(o["price"] / tick)
+        other = "ask" if o["side"] == "bid" else "bid"
+        if key not in sd["band"]:
+            why, share = "the order is too far from the midpoint", 0.0
+        elif sd["have"] < target - EPS:
+            why, share = f"the {o['side']} side is under the Target Size", 0.0
+        elif sides[other]["have"] < target - EPS:
+            why, share = f"the {other} side is under the Target Size", 0.0
+        elif key not in sd["weights"]:
+            why, share = "orders at better prices fill the Target Size", 0.0
+        else:
+            why, share = "", (o["qty"] * sd["weights"][key] / sd["denom"]) if sd["denom"] else 0.0
+        out.append({"id": o["id"], "share": share, "est_day": share * side_pool if pays else 0.0,
+                    "pays": pays and share > 0, "why": why})
+    return out
+
+
 def walk(levels, qty: float):
     """The average price for `qty` traded against `levels` (best first),
     or None when they do not hold that much."""
@@ -215,6 +280,138 @@ def if_filled(side: str, price: float, qty: float, bids: dict, asks: dict, tick:
     known = [x for x in (out["back"], out["hedge"]) if x is not None]
     out["flat"] = max(known) if known else None
     return out
+
+
+def to_target(levels, target: float) -> tuple:
+    """The levels from the best price until the Target Size is reached:
+    all an estimate for a new order on that side can depend on (more
+    size only ever shortens the walk)."""
+    out, cum = [], 0.0
+    for p, q in levels:
+        out.append((p, q))
+        cum += q
+        if cum >= target - EPS:
+            break
+    return tuple(out)
+
+
+def est_in(snap, side: str, price: float, qty: float, tick: float, term: dict) -> float:
+    """What an order of `qty` at `price` would have earned a day on one
+    kept reading of the book (`snap` = time, midpoint, bids, asks)."""
+    _ts, mid, bb, aa = snap
+    if mid is None:
+        return 0.0
+    ms = term.get("max_spread") or 0.0
+    if ms and abs(price - mid) > ms + EPS:
+        return 0.0
+    own, other = (bb, aa) if side == "bid" else (aa, bb)
+    if sum(q for _p, q in other) < term["target"] - EPS:
+        return 0.0
+    return join_share(list(own), side == "bid", price, qty, tick, term["df"],
+                      term["target"]) * (term.get("side_pool") or 0.0)
+
+
+class Past:
+    """What each market side WOULD have earned, minute by minute (owner,
+    2026-12-21: the number to show is "time weighted, this is what things
+    are looking like over some relevant period ... the ups and downs of
+    what you could be earning, and then the average ... daily rate"; and
+    the prediction for an order "should be a weighted average of what the
+    market looks like over some window prior to the order", not only the
+    book at the second it is placed).
+
+    Two things are kept, one reading a minute, six hours:
+      grid   for every side and each of the page's order sizes, the
+             estimate a day for one new order joining the best price;
+      snaps  each market's book as far as the Target Size on both sides
+             (kept only when it changed), so that an order at ANY price
+             and size can be priced on the hours before it was placed.
+    """
+
+    def __init__(self):
+        self.t: dict[str, array] = {}
+        self.grid: dict[tuple, array] = {}
+        self.snaps: dict[str, collections.deque] = {}
+        self.at = 0.0
+
+    def sample(self, live, terms, now: float) -> int:
+        n = 0
+        for slug, term in terms.by_slug.items():
+            if slug not in live.books.bids:
+                continue
+            bids, asks = live.books.bids[slug], live.books.asks.get(slug) or {}
+            tick = live.tick.get(slug, 0.01)
+            b, a = levels_of(bids, True), levels_of(asks, False)
+            if b and a:
+                mid = (b[0][0] + a[0][0]) / 2
+                ms = term.get("max_spread") or 0.0
+                snap = (mid, to_target(in_band(b, mid, ms), term["target"]),
+                        to_target(in_band(a, mid, ms), term["target"]))
+            else:
+                snap = (None, (), ())
+            d = self.snaps.setdefault(slug, collections.deque())
+            if not d or d[-1][1:] != snap:
+                d.append((now,) + snap)
+            while len(d) > 1 and d[1][0] <= now - PAST_KEEP * PAST_EVERY_S:
+                d.popleft()
+            times = self.t.setdefault(slug, array("d"))
+            times.append(now)
+            trim = len(times) > PAST_KEEP
+            if trim:
+                del times[0]
+            for stake in GRID:
+                m = market_spots(bids, asks, tick, term, stake)
+                for side in ("bid", "ask"):
+                    arr = self.grid.setdefault((slug, side, stake), array("f"))
+                    arr.append(m["sides"][side].get("est_day") or 0.0)
+                    if trim:
+                        del arr[0]
+            n += 1
+        for slug in [s for s in self.t if s not in terms.by_slug]:
+            del self.t[slug]
+            self.snaps.pop(slug, None)
+            for key in [k for k in self.grid if k[0] == slug]:
+                del self.grid[key]
+        self.at = now
+        return n
+
+    def view(self, slug: str, side: str, stake: float, window_s: float, now: float) -> dict | None:
+        """Over the readings of the last `window_s`: the average estimate
+        a day, the lowest and highest reading, the part of the time it
+        earned at all, and the minutes the readings cover."""
+        times, arr = self.t.get(slug), self.grid.get((slug, side, stake))
+        if not times or arr is None:
+            return None
+        i = 0
+        while i < len(times) and times[i] < now - window_s:
+            i += 1
+        vals = arr[i:]
+        if not len(vals):
+            return None
+        return {"avg": sum(vals) / len(vals), "lo": min(vals), "hi": max(vals),
+                "on": sum(1 for v in vals if v > 0) / len(vals),
+                "min": round((times[-1] - times[i]) / 60.0 + 1.0, 1)}
+
+    def order(self, slug: str, side: str, price: float, qty: float, tick: float, term: dict,
+              before: float, window_s: float) -> dict | None:
+        """The time-weighted average of what an order of `qty` at `price`
+        would have earned a day over the `window_s` before `before`."""
+        d = self.snaps.get(slug)
+        if not d:
+            return None
+        start, end = before - window_s, min(before, self.at)
+        total, covered = 0.0, 0.0
+        snaps = list(d)
+        for i, snap in enumerate(snaps):
+            lo = max(snap[0], start)
+            hi = min(snaps[i + 1][0] if i + 1 < len(snaps) else end, end)
+            if hi <= lo:
+                continue
+            total += est_in(snap, side, price, qty, tick, term) * (hi - lo)
+            covered += hi - lo
+        if covered < PAST_EVERY_S:
+            return None
+        return {"avg": total / covered, "min": round(covered / 60.0, 1)}
 
 
 class History:
@@ -290,7 +487,8 @@ class History:
                 "stable": rng <= STABLE_RANGE_C + EPS and max(moves_bid, moves_ask) <= STABLE_MOVES}
 
 
-def rows(live, terms, stake_usd: float, window_min: float, now_ms: int) -> list[dict]:
+def rows(live, terms, stake_usd: float, window_min: float, now_ms: int,
+         past: Past | None = None) -> list[dict]:
     """One row for each side of each watched market that has terms."""
     from .live import label
     out = []
@@ -312,7 +510,16 @@ def rows(live, terms, stake_usd: float, window_min: float, now_ms: int) -> list[
                           live.books.asks.get(slug) or {}, tick, term,
                           live.books.bids.get(other) if have_pair else None,
                           live.books.asks.get(other) if have_pair else None)
+            seen = {}
+            if past is not None and stake_usd in GRID:
+                for win, window_s in WINDOWS:
+                    v = past.view(slug, side, stake_usd, window_s, now_ms / 1000.0)
+                    if v is not None:
+                        seen.update({f"avg_{win}": round(v["avg"], 4), f"lo_{win}": round(v["lo"], 4),
+                                     f"hi_{win}": round(v["hi"], 4), f"on_{win}": round(v["on"], 3),
+                                     f"min_{win}": v["min"]})
             out.append({
+                **seen,
                 "exit_price": f["rest_price"], "exit_est_day": round(f["rest_est_day"], 4),
                 "exit_gain": None if f["rest_gain"] is None else round(f["rest_gain"], 2),
                 "exit_pays": f["rest_kind"] == "pays",

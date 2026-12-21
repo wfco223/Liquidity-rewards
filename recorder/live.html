@@ -105,6 +105,7 @@
   <div class="tabs" role="tablist">
     <button type="button" id="tabb-rest" class="on" role="tab" aria-selected="true">Where to rest</button>
     <button type="button" id="tabb-live" role="tab" aria-selected="false">Live</button>
+    <button type="button" id="tabb-mine" role="tab" aria-selected="false">My orders</button>
   </div>
 
   <section id="tab-rest">
@@ -117,23 +118,48 @@
       <button type="button" id="k-out" aria-pressed="false">Low cost to get out</button>
     </div>
     <div class="ctl">
+      <select id="rwin" aria-label="Time window of the estimate">
+        <option value="6h">Average of the last 6 hours</option>
+        <option value="1h">Average of the last hour</option>
+        <option value="now">The book now</option>
+      </select>
       <select id="rsort" aria-label="Sort order">
-        <option value="est_day">Most dollars a day first</option>
+        <option value="pred">Most dollars a day first</option>
         <option value="both_day">Most dollars a day with the exit order first</option>
         <option value="flat">Least cost to get out first</option>
-        <option value="pct_day">Most % a day first</option>
+        <option value="pct">Most % a day first</option>
         <option value="range_c">Most stable first</option>
         <option value="cost">Least money first</option>
       </select>
     </div>
     <div class="card" id="spots"><div class="empty">Waiting for the first data.</div></div>
     <footer>
-      Each estimate is the reward arithmetic on the order book as it is now, for one new order that joins the best price.
-      It is the amount for a day in which the book does not change. The book does change, so the paid amount is different, and in the past it was less.
+      Each estimate is the reward arithmetic on the order book, for one new order that joins the best price.
+      The large number is the average of one reading each minute over the time window. "Range" is the lowest and the highest reading in that window.
+      The history starts when the server starts, so a window can be shorter than its name. The paid amount is different, and in the past it was less.
       A fill can cost more than the reward. The exchange does not pay a day that totals less than $1.00.
       "Stable" means that in the time window the midpoint moved 1¢ or less and a best price changed 4 times or fewer.
       "If filled" uses the books as they are now. A fill usually comes when the price moves against the order, and then the way out costs more. Fees are not included.
       "Low cost to get out" shows the rows where the way out at once costs 2% of the order or less.
+    </footer>
+  </section>
+
+  <section id="tab-mine" hidden>
+    <p class="lead" id="mlead">Waiting for the first read of your orders.</p>
+    <div class="card" id="mine"><div class="empty">No data yet.</div></div>
+    <h2>Predicted against measured</h2>
+    <div class="card" id="mcalib"><div class="empty">No order has rested for 10 minutes yet.</div></div>
+    <h2>Measured against paid <span id="mpaidat"></span></h2>
+    <div class="card" id="mdays"><div class="empty">No day is measured yet.</div></div>
+    <h2>Changes</h2>
+    <div class="card" id="mevents"><div class="empty">No change since the server started.</div></div>
+    <footer>
+      The server reads your open orders about each 20 seconds. It only reads: it does not place, change or cancel an order.
+      "Predicted" is made one time, when the server first sees the order: the average of what that order would have earned in the hour before it, and in the 6 hours before it.
+      "Measured" is the reward arithmetic on the order book as it was, added up at each change of the book while the order rests. A day is 00:00 to 24:00 UTC (7 PM to 7 PM Eastern Time).
+      "Paid" is the exchange's own payout row for that market and day. The exchange posts it later, market by market.
+      When an order leaves the list, the list does not show if it filled or was cancelled.
+      This history is kept on the server only. A new deployment starts it again.
     </footer>
   </section>
 
@@ -188,7 +214,7 @@
   var POLL_MS = 1000, TRADES_SHOWN = 10, TRADES_MAX = 300;
   var S = { v: null, boot: null, markets: {}, labels: {}, trades: [], group: '', sort: 'name', paused: false,
             showAll: false, open: null, fails: 0, key: '', timer: null, busy: false, lastOk: 0, dirty: true,
-            tab: 'rest', stake: 100, kind: 'pays', stable: true, lowOut: false, rsort: 'est_day', spots: null, spotsAt: 0, spotsBusy: false, rAll: false };
+            tab: 'rest', stake: 100, kind: 'pays', stable: true, lowOut: false, rsort: 'pred', win: '6h', spots: null, spotsAt: 0, spotsBusy: false, rAll: false, mineAt: 0, mineBusy: false };
   try { S.key = localStorage.getItem('dash_key') || ''; S.stake = parseFloat(localStorage.getItem('rec_stake')) || 100; } catch (e) {}
 
   function el(tag, cls, text) {
@@ -424,10 +450,10 @@
     var n = el('div', 'spot'), top = el('div', 'top'), nm = el('b', '', r.name + ' ');
     nm.appendChild(el('small', '', r.group));
     top.appendChild(nm);
-    top.appendChild(el('span', 'money', money(r.est_day) + ' a day'));
+    top.appendChild(el('span', 'money', money(r.pred) + ' a day'));
     if (r.kind === 'pays') {
       top.appendChild(el('span', 'what', sideWord(r) + ' ' + pc(r.price) + ' · ' + shares(r.qty) + ' shares · ' + (Math.round(r.share * 1000) / 10) + '% of the side'));
-      top.appendChild(el('span', 'pct', (Math.round(r.pct_day * 100) / 100) + '% a day'));
+      top.appendChild(el('span', 'pct', r.avgd ? 'now ' + money(r.est_day) : (Math.round(r.pct * 100) / 100) + '% a day'));
     } else {
       top.appendChild(el('span', 'what', sideWord(r) + ' ' + pc(r.price) + ' · short by ' + shares(r.gap) + ' shares'));
       top.appendChild(el('span', 'pct', 'order ' + money(r.cost)));
@@ -436,7 +462,9 @@
     l3.appendChild(el('span', 'tag ' + (r.stable ? 'ok' : 'warn'), r.stable ? 'Stable' : 'Moving'));
     l3.appendChild(document.createTextNode(' midpoint moved ' + (Math.round(r.range_c * 10) / 10) + '¢ · ' + flowWords(r)
       + ' · ' + shares(r.ahead) + ' ahead of you'));
-    n.appendChild(top); n.appendChild(l3);
+    n.appendChild(top);
+    if (r.avgd) n.appendChild(el('div', 'l3', 'Range ' + money(r.lo) + ' to ' + money(r.hi) + ' · earned in ' + Math.round(r.on * 100) + '% of the time'));
+    n.appendChild(l3);
     var l4 = el('div', 'l3'), bits = [];
     if (r.exit_price != null) {
       bits.push('exit order at ' + pc(r.exit_price) + (r.exit_pays ? ' earns ' + money(r.exit_est_day) + ' a day' : ' earns nothing now'));
@@ -457,12 +485,18 @@
   }
   function mathFor(box, r) {
     var side = r.side === 'bid' ? 'bid' : 'ask', other = r.side === 'bid' ? 'ask' : 'bid';
-    para(box, '', [[sideWord(r) + ' side: ' + money(r.est_day) + ' a day (estimate)']]);
+    para(box, '', [[sideWord(r) + ' side: ' + money(r.pred) + ' a day (estimate' + (r.avgd ? ', average of the last ' + Math.round(r.hmin) + ' min' : ', the book now') + ')']]);
+    var past = [];
+    [['1h', 'last hour'], ['6h', 'last 6 hours']].forEach(function (w) {
+      if (r['avg_' + w[0]] != null) past.push('The ' + w[1] + ' (' + Math.round(r['min_' + w[0]]) + ' min of readings): average ' + money(r['avg_' + w[0]])
+        + ', lowest ' + money(r['lo_' + w[0]]) + ', highest ' + money(r['hi_' + w[0]]) + ', earned in ' + Math.round(r['on_' + w[0]] * 100) + '% of the time.');
+    });
+    para(box, '', ['The book now: ' + money(r.est_day) + ' a day. ' + (past.length ? past.join(' ') : 'There is no history yet for this order size.')]);
     para(box, '', ['Pool: ', [money(r.pool)], ' a day for the event ÷ ' + r.event_n + ' markets ÷ 2 sides = ', [money(r.side_pool)], ' a day for this side. Program ' + r.pid + '.']);
     para(box, '', ['Rule: each side needs ', [shares(r.target) + ' shares'], (r.max_spread ? ' within ' + pc(r.max_spread) + ' of the midpoint (' + pc(r.mid) + ')' : '') + '. Now the ' + side + ' side has ' + shares(r.have) + ' and the ' + other + ' side has ' + shares(r.other_have) + '.']);
     if (r.kind === 'wall') para(box, '', ['The ' + side + ' side is short by ', [shares(r.gap) + ' shares'], '. The market pays no person until this side is full.']);
     para(box, '', ['Order: ', [shares(r.qty) + ' shares at ' + pc(r.price)], ' = ' + money(r.cost) + (r.side === 'ask' ? ' of collateral (an ask needs $1 less the price for each share, before any collateral return)' : '') + '. ' + shares(r.ahead) + ' shares are at that price before you.']);
-    para(box, '', ['Your part of the side: ', [(Math.round(r.share * 1000) / 10) + '%'], ' → ' + money(r.est_day) + ' a day = ' + (Math.round(r.pct_day * 100) / 100) + '% a day on the money.']);
+    para(box, '', ['Your part of the side: ', [(Math.round(r.share * 1000) / 10) + '%'], ' → ' + money(r.est_day) + ' a day now = ' + (Math.round(r.pct_day * 100) / 100) + '% a day on the money.']);
     para(box, '', ['Last ' + Math.round(Math.min(r.seen_min, 60)) + ' min: the midpoint moved ' + (Math.round(r.range_c * 10) / 10) + '¢, the best ' + side + ' price changed ' + r.moves + (r.moves === 1 ? ' time' : ' times') + ', ' + flowWords(r) + ', ' + r.trades + (r.trades === 1 ? ' trade' : ' trades') + ' in the market.']);
     var held = r.side === 'bid' ? 'you hold ' + shares(r.qty) + ' shares' : 'you are short ' + shares(r.qty) + ' shares';
     para(box, '', [['If the order fills'], ', ' + held + '. The largest loss is ' + money(r.cost) + ', if the result goes against you.']);
@@ -483,19 +517,30 @@
       return;
     }
     var all = d.rows.filter(function (r) { return r.kind === S.kind; });
-    all.forEach(function (r) { r.both_day = r.est_day + (r.exit_est_day || 0); });
+    var hmax = 0;
+    all.forEach(function (r) {
+      var w = S.win, has = w !== 'now' && r['avg_' + w] != null;
+      r.avgd = has;
+      r.pred = has ? r['avg_' + w] : r.est_day;
+      r.lo = has ? r['lo_' + w] : r.est_day; r.hi = has ? r['hi_' + w] : r.est_day;
+      r.on = has ? r['on_' + w] : (r.est_day > 0 ? 1 : 0);
+      r.hmin = has ? r['min_' + w] : 0;
+      hmax = Math.max(hmax, r.hmin);
+      r.pct = r.cost ? r.pred / r.cost * 100 : 0;
+      r.both_day = r.pred + (r.exit_est_day || 0);
+    });
     var list = all.filter(function (r) {
       return (!S.stable || r.stable) && (!S.lowOut || (r.flat != null && r.flat >= -0.02 * r.cost));
     });
     var key = S.rsort, up = key === 'range_c' || key === 'cost';
     var val = function (r) { return r[key] == null ? -1e9 : r[key]; };
-    list.sort(function (a, b) { return (up ? val(a) - val(b) : val(b) - val(a)) || b.est_day - a.est_day; });
+    list.sort(function (a, b) { return (up ? val(a) - val(b) : val(b) - val(a)) || b.pred - a.pred; });
     var seen = 0;
     d.rows.forEach(function (r) { seen = Math.max(seen, r.seen_min); });
     var lead = $('rlead');
     lead.replaceChildren();
     var words = S.kind === 'pays'
-      ? [[list.length + ' market sides'], ' pay now' + (S.stable ? ' and were stable' : '') + (S.lowOut ? ', with a low cost to get out' : '') + '. Each estimate is for one ', [money(d.stake) + ' order'], ' that joins the best price.']
+      ? [[list.length + ' market sides'], ' pay now' + (S.stable ? ' and were stable' : '') + (S.lowOut ? ', with a low cost to get out' : '') + '. Each number is for one ', [money(d.stake) + ' order'], ' that joins the best price' + (S.win === 'now' ? ', on the book now.' : hmax ? ', as the average of the last ' + (hmax >= 90 ? (Math.round(hmax / 6) / 10) + ' hours.' : Math.round(hmax) + ' min.') : '. There is no history yet, so it is the book now.')]
       : [[list.length + ' market sides'], ' are short of the Target Size' + (S.stable ? ' and were stable' : '') + '. An order that fills the side makes the market pay. The order size is the larger of ' + money(d.stake) + ' and the shortfall.'];
     words.forEach(function (x) { lead.appendChild(typeof x === 'string' ? document.createTextNode(x) : el('b', '', x[0])); });
     var extra = [];
@@ -515,14 +560,130 @@
     }
     box.replaceChildren(frag);
   }
+  // ---- my orders ---------------------------------------------------------
+  function dur(s) {
+    if (s < 90) return Math.round(s) + ' s';
+    if (s < 5400) return Math.round(s / 60) + ' min';
+    return (Math.round(s / 360) / 10) + ' h';
+  }
+  function getMine() {
+    S.mineBusy = true;
+    fetch('/live/mine.json', { headers: S.key ? { 'X-Dash-Key': S.key } : {}, cache: 'no-store' }).then(function (r) {
+      S.mineBusy = false; S.mineAt = Date.now();
+      if (r.status === 404) {
+        $('mlead').textContent = 'Your orders are not on. The server shows them only when a page key (DASH_PASSWORD) is set and the exchange keys are set.';
+        return null;
+      }
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    }).then(function (d) { if (d) drawMine(d); }).catch(function () { S.mineBusy = false; S.mineAt = Date.now() - 5000; });
+  }
+  function drawMine(d) {
+    var lead = $('mlead'), n = d.orders.length;
+    lead.replaceChildren();
+    if (!d.read_at_ms) {
+      lead.textContent = d.error || 'Waiting for the first read of your orders.';
+    } else {
+      [[n + (n === 1 ? ' order rests' : ' orders rest')], ' now. Rate now for all: ', [money(d.est_day) + ' a day'],
+       '. Last read at ' + clock(d.read_at_ms) + '.' + (d.error ? ' ' + d.error : '')].forEach(function (x) {
+        lead.appendChild(typeof x === 'string' ? document.createTextNode(x) : el('b', '', x[0]));
+      });
+    }
+    var frag = document.createDocumentFragment();
+    d.orders.forEach(function (r) {
+      var c = el('div', 'spot'), top = el('div', 'top'), nm = el('b', '', r.name + ' ');
+      nm.appendChild(el('small', '', r.group));
+      top.appendChild(nm);
+      top.appendChild(el('span', 'money', money(r.est_day) + ' a day'));
+      top.appendChild(el('span', 'what', (r.side === 'bid' ? 'Bid ' : 'Ask ') + pc(r.price) + ' · ' + shares(r.qty) + ' shares · ' + (Math.round(r.share * 1000) / 10) + '% of the side'));
+      top.appendChild(el('span', 'pct', 'now'));
+      c.appendChild(top);
+      var l3 = el('div', 'l3');
+      l3.appendChild(el('span', 'tag ' + (r.pays ? 'ok' : 'warn'), r.pays ? 'Earns' : 'Earns nothing'));
+      l3.appendChild(document.createTextNode(' ' + (r.pays ? '' : r.why + ' · ') + 'seen for ' + dur((d.now_ms - r.first_ms) / 1000)));
+      c.appendChild(l3);
+      c.appendChild(el('div', 'l3', 'Measured: ' + money(r.earned) + ' in ' + dur(r.life_s)
+        + (r.avg_day == null ? '' : ' = ' + money(r.avg_day) + ' a day on average') + ' · earned in ' + (r.life_s ? Math.round(100 * r.paid_s / r.life_s) : 0) + '% of the time'));
+      var pr = r.pred || {}, pb = [];
+      if (pr['1h'] != null) pb.push(money(pr['1h']) + ' from the hour before');
+      if (pr['6h'] != null) pb.push(money(pr['6h']) + ' from the ' + (pr['6h_min'] >= 330 ? '6 hours' : Math.round(pr['6h_min']) + ' min') + ' before');
+      c.appendChild(el('div', 'l3', 'Predicted a day: ' + (pb.length ? pb.join(' · ') : 'none')
+        + (r.found ? ' (the order was there before the server started, so there is no "before")' : '')));
+      if (r.exit_price != null) {
+        c.appendChild(el('div', 'l3', 'If filled: exit order at ' + pc(r.exit_price) + (r.exit_pays ? ' earns ' + money(r.exit_est_day) + ' a day' : ' earns nothing now')
+          + ' · ' + (r.flat == null ? 'no way out at once in the books' : 'out at once: ' + signed(r.flat))));
+      }
+      c.addEventListener('click', function () { openBook(r.s); });
+      frag.appendChild(c);
+    });
+    if (!n) frag.appendChild(el('div', 'empty', d.read_at_ms ? 'You have no open orders.' : 'No data yet.'));
+    $('mine').replaceChildren(frag);
+
+    frag = document.createDocumentFragment();
+    var cal = d.calibration || {}, any = false;
+    [['1h', 'The hour before'], ['6h', 'The 6 hours before']].forEach(function (k) {
+      var c = cal[k[0]];
+      if (!c || !c.n) return;
+      any = true;
+      var row = el('div', 'spot'), top = el('div', 'top');
+      top.appendChild(el('b', '', k[1]));
+      top.appendChild(el('span', 'money', c.ratio == null ? '—' : Math.round(c.ratio * 100) + '%'));
+      top.appendChild(el('span', 'what', 'predicted ' + money(c.pred) + ' · measured ' + money(c.meas) + ' · ' + c.n + (c.n === 1 ? ' order' : ' orders')));
+      top.appendChild(el('span', 'pct', 'measured ÷ predicted'));
+      row.appendChild(top);
+      frag.appendChild(row);
+    });
+    if (!any) frag.appendChild(el('div', 'empty', 'No order has rested for 10 minutes yet.'));
+    $('mcalib').replaceChildren(frag);
+
+    frag = document.createDocumentFragment();
+    d.days.forEach(function (day) {
+      var row = el('div', 'spot'), top = el('div', 'top');
+      top.appendChild(el('b', '', day.day + (day.open ? ' (not complete)' : '')));
+      top.appendChild(el('span', 'money', day.paid == null ? 'not posted' : 'paid ' + money(day.paid)));
+      top.appendChild(el('span', 'what', 'measured ' + money(day.est) + ' in ' + day.hours + ' of 24 hours'));
+      top.appendChild(el('span', 'pct', day.ratio == null ? '' : 'paid ÷ measured: ' + Math.round(day.ratio * 100) + '%'));
+      row.appendChild(top);
+      var posted = day.markets.filter(function (m) { return m.paid != null; }).length;
+      if (day.markets.length) row.appendChild(el('div', 'l3', posted + ' of ' + day.markets.length + ' markets posted'
+        + (day.paid != null && day.est_posted != null ? ' · measured for the posted markets ' + money(day.est_posted) : '')));
+      var box = el('div', 'l3');
+      box.hidden = true;
+      day.markets.forEach(function (m) {
+        box.appendChild(el('div', '', lab(m.s)[1] + ' (' + lab(m.s)[0] + '): measured ' + money(m.est) + ' · ' + (m.paid == null ? 'not posted' : 'paid ' + money(m.paid))));
+      });
+      row.appendChild(box);
+      row.addEventListener('click', function () { box.hidden = !box.hidden; });
+      frag.appendChild(row);
+    });
+    if (!d.days.length) frag.appendChild(el('div', 'empty', 'No day is measured yet.'));
+    $('mdays').replaceChildren(frag);
+    $('mpaidat').textContent = d.paid_at_ms ? 'payouts read at ' + clock(d.paid_at_ms) : 'payouts not read yet';
+
+    frag = document.createDocumentFragment();
+    var words = { placed: 'Placed', found: 'Found at the start', changed: 'Changed', left: 'Left the list' };
+    d.events.forEach(function (e) {
+      var row = el('div', 'row trade');
+      row.appendChild(el('div', 't', clock(e.ms)));
+      var nm = el('div', 'name', (words[e.kind] || e.kind) + ': ' + lab(e.s)[1] + ' ');
+      nm.appendChild(el('small', '', (e.side === 'bid' ? 'bid ' : 'ask ') + pc(e.price) + ' · ' + shares(e.qty) + (e.was ? ' (was ' + e.was + ')' : '')));
+      row.appendChild(nm);
+      row.appendChild(el('div', 'num', e.kind === 'left' ? money(e.earned) : money(e.est_day)));
+      row.appendChild(el('div', 'num', e.kind === 'left' ? 'earned' : 'a day'));
+      frag.appendChild(row);
+    });
+    if (!d.events.length) frag.appendChild(el('div', 'empty', 'No change since the server started.'));
+    $('mevents').replaceChildren(frag);
+  }
+
   function setTab(name) {
     S.tab = name;
-    ['rest', 'live'].forEach(function (k) {
+    ['rest', 'live', 'mine'].forEach(function (k) {
       $('tab-' + k).hidden = k !== name;
       $('tabb-' + k).className = k === name ? 'on' : '';
       $('tabb-' + k).setAttribute('aria-selected', k === name ? 'true' : 'false');
     });
-    if (name === 'rest') getSpots(); else layout();
+    if (name === 'rest') getSpots(); else if (name === 'mine') getMine(); else layout();
   }
   function press(id, on) { $(id).className = on ? 'on' : ''; $(id).setAttribute('aria-pressed', on ? 'true' : 'false'); }
 
@@ -562,6 +723,7 @@
     if (S.dirty || (S.sort !== 'name' && Object.keys(d.markets).length && Date.now() - (S.laidOut || 0) > 3000)) layout();
     if (S.open && d.markets[S.open]) book();
     if (S.tab === 'rest' && !S.spotsBusy && Date.now() - S.spotsAt > 5000) getSpots();
+    if (S.tab === 'mine' && !S.mineBusy && Date.now() - S.mineAt > 10000) getMine();
   }
   function tick() {
     S.timer = null;
@@ -606,10 +768,12 @@
   });
   $('tabb-rest').addEventListener('click', function () { setTab('rest'); });
   $('tabb-live').addEventListener('click', function () { setTab('live'); });
+  $('tabb-mine').addEventListener('click', function () { setTab('mine'); });
   $('k-pays').addEventListener('click', function () { S.kind = 'pays'; press('k-pays', true); press('k-wall', false); drawSpots(); });
   $('k-wall').addEventListener('click', function () { S.kind = 'wall'; press('k-pays', false); press('k-wall', true); drawSpots(); });
   $('k-stable').addEventListener('click', function () { S.stable = !S.stable; press('k-stable', S.stable); drawSpots(); });
   $('k-out').addEventListener('click', function () { S.lowOut = !S.lowOut; press('k-out', S.lowOut); drawSpots(); });
+  $('rwin').addEventListener('change', function () { S.win = $('rwin').value; drawSpots(); });
   $('rsort').addEventListener('change', function () { S.rsort = $('rsort').value; drawSpots(); });
   drawStakes();
   $('bclose').addEventListener('click', closeBook);
