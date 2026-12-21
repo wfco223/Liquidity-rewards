@@ -112,6 +112,20 @@ and paid dollars per day, and the best market sides he has no order in. It
 never holds an order id, a key, a balance or a position.
 `RECORDER_WIDGET=0` turns it off.
 
+### The averages after a restart
+
+A deploy starts a new container with an empty disk, so the six hours of
+minute readings behind the averages were lost each time. Once after a
+start (`refill.py`), the recorder reads the last six hours of its own
+recorded files back from the public data branch, works out the same
+readings from them, and puts them in front of the live ones. It takes
+about 15 to 60 seconds. What it cannot bring back: the minutes between
+the last saved file and the start (a file is saved every 15 minutes),
+and any time with no recorded file. Such a stretch gets no reading. It
+uses the reward terms of now for the whole span. Public market data
+only; nothing about the account. `RECORDER_REFILL=0` turns it off. The
+live status carries `refill` (state, files, minutes, gaps, error).
+
 ## Reading status.json
 
 - `markets.heard` of `markets.listed`: how many markets have sent a book.
