@@ -55,6 +55,32 @@ the book stood still (`recorder/spots.py`; the same arithmetic as
 - It is an estimate, not a promise: no correction factor, no fill model.
 - `RECORDER_TERMS=0` turns the reads off.
 
+### The "My orders" tab
+
+The account's own resting orders (owner, 2026-12-21: "Can you code the
+recorder to keep track of the bids / asks I place"; "each time I place
+one, the recorder should estimate the rewards rate that it then validates
+against the official api when that info comes out"). `recorder/mine.py`,
+read-only: two signed GETs, the open-orders list and the earnings list,
+and a test holds the file to those two.
+
+- On only with the live page on, the exchange keys set AND a page key
+  (`DASH_PASSWORD`) set: the orders are never served in the open.
+  `RECORDER_MINE=0` turns it off.
+- The open list is read every 20 seconds. An order is "placed" at the
+  read that first shows it and "left the list" at the read that no longer
+  does; the list does not say whether it filled or was cancelled.
+- Each order is estimated on the live book with the same arithmetic as
+  the "Where to rest" tab; the estimate at its first reading is kept, and
+  the estimate is added up per market per hour while the order rests
+  (nothing across a gap of more than five minutes).
+- The exchange's payout rows are read every 30 minutes and shown per day
+  beside the estimate: paid, estimate, and paid ÷ estimate over the
+  markets posted so far. A day is 00:00-24:00 UTC, an assumption until a
+  paid day confirms it.
+- Nothing of this goes to GitHub (the repository is public). The state is
+  a file on the container's disk; a new deployment starts it again.
+
 ## Reading status.json
 
 - `markets.heard` of `markets.listed`: how many markets have sent a book.

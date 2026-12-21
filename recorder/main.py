@@ -28,6 +28,8 @@ Settings (environment; every one has a default):
   RECORDER_WS_URL       the socket (tests point it at a stand-in)
   RECORDER_HTTP_PORT    serve the live page here (recorder/live.py);
                         APP=recorder serves it on $PORT. Unset = no page
+  RECORDER_MINE         0 = do not read the account's own orders (they are
+                        read only with the live page on and DASH_PASSWORD set)
   RECORDER_TERMS        0 = do not read the reward terms (the page's
                         "where to rest" tab then has nothing to show)
 """
@@ -46,6 +48,7 @@ import time
 
 from .core import Recorder
 from .live import Live, Server, port_from
+from .mine import EARNINGS_EVERY_S, GAP_MAX_S, MINE_EVERY_S, Account, Mine, utc_day
 from .sink import Chunk, GitHubStore, LocalStore, Spool, iso
 from .spots import rows as spot_rows
 from .terms import HOST as TERMS_HOST, Terms
@@ -186,6 +189,9 @@ class Runner:
         self.http = None
         # the reward terms, read only while the live page is on
         self.terms = Terms(host=env.get("RECORDER_TERMS_HOST") or TERMS_HOST)
+        # the account's own orders (recorder/mine.py): only with the live
+        # page on AND a page key set, so they are never shown openly
+        self.mine = None
         self._spots_cache: dict = {}
         self.stop = asyncio.Event()
         self._upload_lock = asyncio.Lock()
@@ -506,6 +512,36 @@ class Runner:
                 await self._sleep(5.0)
                 waited += 5.0
 
+    async def mine_loop(self) -> None:
+        """The account's open orders every MINE_EVERY_S, the estimate on
+        the live books, and the exchange's payout rows every
+        EARNINGS_EVERY_S. Signed GETs only (recorder/mine.py)."""
+        acct = Account(lambda method, path: auth_headers(self.key_id, self.secret, method, path),
+                       **({"trade_api": self.env["RECORDER_TRADE_API"],
+                           "earnings_hosts": (self.env["RECORDER_TRADE_API"],)}
+                          if self.env.get("RECORDER_TRADE_API") else {}))
+        while not self.stop.is_set():
+            try:
+                rows = await asyncio.to_thread(acct.open_orders)
+                self.mine.take_orders(rows, time.time())
+                self.mine.error = ""
+            except Exception as e:  # noqa: BLE001 — the page says the read failed
+                self.mine.error = f"my orders: {type(e).__name__}: {e}"[:200]
+            now = time.time()
+            if now - self.mine.read_at <= GAP_MAX_S:
+                self.mine.sample(now)       # orders not verified lately earn nothing on the meter
+            if now - self.mine.paid_at > EARNINGS_EVERY_S:
+                try:
+                    paid = await asyncio.to_thread(acct.earnings, utc_day(now - 14 * 86400))
+                    self.mine.take_earnings(paid, time.time())
+                except Exception as e:  # noqa: BLE001 — tried again next pass, but not at once
+                    self.mine.paid_at = now - EARNINGS_EVERY_S + 300
+                    self._err(f"my orders, payouts: {type(e).__name__}: {e}")
+            if now - self.mine.saved_at > 300:
+                await asyncio.to_thread(self.mine.save, now)
+            await self._sleep(MINE_EVERY_S)
+        self.mine.save(time.time())
+
     def spots_view(self, stake: float, window_min: float) -> dict:
         """What /live/spots.json answers; worked out at most once in two
         seconds for the same question."""
@@ -547,9 +583,18 @@ class Runner:
         port = port_from(self.env)
         if port:
             try:
+                if (self.env.get("DASH_PASSWORD") and self.key_id and self.secret
+                        and self.env.get("RECORDER_MINE", "1") != "0"):
+                    self.mine = Mine(self.live, self.terms,
+                                     os.path.join(self.env.get("RECORDER_STATE_DIR")
+                                                  or "/tmp/recorder-state", "mine.json"))
                 self.http = await Server(self.live, self.live_status,
                                          self.env.get("DASH_PASSWORD", ""),
-                                         spots=self.spots_view).start(port)
+                                         spots=self.spots_view,
+                                         mine=(lambda: self.mine.view(time.time()))
+                                         if self.mine is not None else None).start(port)
+                if self.mine is not None:
+                    tasks.append(asyncio.create_task(self.mine_loop()))
                 if self.env.get("RECORDER_TERMS", "1") != "0":
                     tasks.append(asyncio.create_task(self.terms_loop()))
                 say(f"live page on port {self.http.port}"

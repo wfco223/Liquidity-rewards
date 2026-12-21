@@ -149,6 +149,66 @@ def market_spots(bids: dict, asks: dict, tick: float, term: dict, stake_usd: flo
     return out
 
 
+def own_estimates(bids: dict, asks: dict, tick: float, term: dict, mine: list[dict]) -> list[dict]:
+    """What orders that ALREADY rest in this book earn now. `mine` is the
+    account's orders in this market: {"id", "side" ("bid"/"ask"), "price",
+    "qty"}. The book holds them already, so nothing is added; a level the
+    book shows smaller than our own size there (the list ran ahead of the
+    book) is taken at our size. Returns one dict an order: share, est_day,
+    pays, and `why` in words when it earns nothing."""
+    b, a = levels_of(bids, True), levels_of(asks, False)
+    target, df, ms = term["target"], term["df"], term.get("max_spread") or 0.0
+    side_pool = term.get("side_pool") or 0.0
+    out = []
+    if not b or not a:
+        return [{"id": o["id"], "share": 0.0, "est_day": 0.0, "pays": False,
+                 "why": "one side of the book is empty"} for o in mine]
+    mid = (b[0][0] + a[0][0]) / 2
+    sides = {}
+    for name, lv, buy in (("bid", b, True), ("ask", a, False)):
+        own = {}
+        for o in mine:
+            if o["side"] == name:
+                key = round(o["price"] / tick)
+                own[key] = own.get(key, 0.0) + o["qty"]
+        merged = {round(p / tick): q for p, q in lv}
+        for key, q in own.items():
+            merged[key] = max(merged.get(key, 0.0), q)
+        full = sorted(((k * tick, q) for k, q in merged.items()), key=lambda x: -x[0] if buy else x[0])
+        band = in_band(full, mid, ms)
+        have = sum(q for _p, q in band)
+        weights, cum, denom = {}, 0.0, 0.0
+        if band:
+            best = band[0][0]
+            for p, q in band:
+                w = df ** round(abs(best - p) / tick)
+                weights[round(p / tick)] = w
+                denom += q * w
+                cum += q
+                if cum >= target - EPS:
+                    break
+        sides[name] = {"have": have, "weights": weights, "denom": denom,
+                       "band": {round(p / tick) for p, _q in band}}
+    pays = sides["bid"]["have"] >= target - EPS and sides["ask"]["have"] >= target - EPS
+    for o in mine:
+        sd = sides[o["side"]]
+        key = round(o["price"] / tick)
+        other = "ask" if o["side"] == "bid" else "bid"
+        if key not in sd["band"]:
+            why, share = "the order is too far from the midpoint", 0.0
+        elif sd["have"] < target - EPS:
+            why, share = f"the {o['side']} side is under the Target Size", 0.0
+        elif sides[other]["have"] < target - EPS:
+            why, share = f"the {other} side is under the Target Size", 0.0
+        elif key not in sd["weights"]:
+            why, share = "orders at better prices fill the Target Size", 0.0
+        else:
+            why, share = "", (o["qty"] * sd["weights"][key] / sd["denom"]) if sd["denom"] else 0.0
+        out.append({"id": o["id"], "share": share, "est_day": share * side_pool if pays else 0.0,
+                    "pays": pays and share > 0, "why": why})
+    return out
+
+
 def walk(levels, qty: float):
     """The average price for `qty` traded against `levels` (best first),
     or None when they do not hold that much."""

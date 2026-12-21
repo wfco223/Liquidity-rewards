@@ -104,6 +104,7 @@
 
   <div class="tabs" role="tablist">
     <button type="button" id="tabb-rest" class="on" role="tab" aria-selected="true">Where to rest</button>
+    <button type="button" id="tabb-mine" role="tab" aria-selected="false">My orders</button>
     <button type="button" id="tabb-live" role="tab" aria-selected="false">Live</button>
   </div>
 
@@ -134,6 +135,22 @@
       "Stable" means that in the time window the midpoint moved 1¢ or less and a best price changed 4 times or fewer.
       "If filled" uses the books as they are now. A fill usually comes when the price moves against the order, and then the way out costs more. Fees are not included.
       "Low cost to get out" shows the rows where the way out at once costs 2% of the order or less.
+    </footer>
+  </section>
+
+  <section id="tab-mine" hidden>
+    <p class="lead" id="mlead">Waiting for the first read of your orders.</p>
+    <div class="card" id="mine"><div class="empty">No data yet.</div></div>
+    <h2>Estimate against paid <span id="mpaidat"></span></h2>
+    <div class="card" id="mdays"><div class="empty">No day is measured yet.</div></div>
+    <h2>Changes</h2>
+    <div class="card" id="mevents"><div class="empty">No change since the server started.</div></div>
+    <footer>
+      The server reads your open orders about each 20 seconds. It only reads: it does not place, change or cancel an order.
+      The estimate is the reward arithmetic on the live order book, added up while the order rests. A day is 00:00 to 24:00 UTC (7 PM to 7 PM Eastern Time).
+      "Paid" is the exchange's own payout row for that market and day. The exchange posts it later, market by market.
+      When an order leaves the list, the list does not show if it filled or was cancelled.
+      This history is kept on the server only. A new deployment starts it again.
     </footer>
   </section>
 
@@ -188,7 +205,7 @@
   var POLL_MS = 1000, TRADES_SHOWN = 10, TRADES_MAX = 300;
   var S = { v: null, boot: null, markets: {}, labels: {}, trades: [], group: '', sort: 'name', paused: false,
             showAll: false, open: null, fails: 0, key: '', timer: null, busy: false, lastOk: 0, dirty: true,
-            tab: 'rest', stake: 100, kind: 'pays', stable: true, lowOut: false, rsort: 'est_day', spots: null, spotsAt: 0, spotsBusy: false, rAll: false };
+            tab: 'rest', stake: 100, kind: 'pays', stable: true, lowOut: false, rsort: 'est_day', spots: null, spotsAt: 0, spotsBusy: false, rAll: false, mineAt: 0, mineBusy: false };
   try { S.key = localStorage.getItem('dash_key') || ''; S.stake = parseFloat(localStorage.getItem('rec_stake')) || 100; } catch (e) {}
 
   function el(tag, cls, text) {
@@ -515,14 +532,107 @@
     }
     box.replaceChildren(frag);
   }
+  // ---- my orders ---------------------------------------------------------
+  function dur(s) {
+    if (s < 90) return Math.round(s) + ' s';
+    if (s < 5400) return Math.round(s / 60) + ' min';
+    return (Math.round(s / 360) / 10) + ' h';
+  }
+  function getMine() {
+    S.mineBusy = true;
+    fetch('/live/mine.json', { headers: S.key ? { 'X-Dash-Key': S.key } : {}, cache: 'no-store' }).then(function (r) {
+      S.mineBusy = false; S.mineAt = Date.now();
+      if (r.status === 404) {
+        $('mlead').textContent = 'Your orders are not on. The server shows them only when a page key (DASH_PASSWORD) is set and the exchange keys are set.';
+        return null;
+      }
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    }).then(function (d) { if (d) drawMine(d); }).catch(function () { S.mineBusy = false; S.mineAt = Date.now() - 5000; });
+  }
+  function drawMine(d) {
+    var lead = $('mlead'), n = d.orders.length;
+    lead.replaceChildren();
+    if (!d.read_at_ms) {
+      lead.textContent = d.error || 'Waiting for the first read of your orders.';
+    } else {
+      [[n + (n === 1 ? ' order rests' : ' orders rest')], ' now. Estimate for all: ', [money(d.est_day) + ' a day'],
+       '. Last read at ' + clock(d.read_at_ms) + '.' + (d.error ? ' ' + d.error : '')].forEach(function (x) {
+        lead.appendChild(typeof x === 'string' ? document.createTextNode(x) : el('b', '', x[0]));
+      });
+    }
+    var frag = document.createDocumentFragment();
+    d.orders.forEach(function (r) {
+      var c = el('div', 'spot'), top = el('div', 'top'), nm = el('b', '', r.name + ' ');
+      nm.appendChild(el('small', '', r.group));
+      top.appendChild(nm);
+      top.appendChild(el('span', 'money', money(r.est_day) + ' a day'));
+      top.appendChild(el('span', 'what', (r.side === 'bid' ? 'Bid ' : 'Ask ') + pc(r.price) + ' · ' + shares(r.qty) + ' shares · ' + (Math.round(r.share * 1000) / 10) + '% of the side'));
+      top.appendChild(el('span', 'pct', r.est_at_place == null ? '' : money(r.est_at_place) + ' at the start'));
+      c.appendChild(top);
+      var l3 = el('div', 'l3');
+      l3.appendChild(el('span', 'tag ' + (r.pays ? 'ok' : 'warn'), r.pays ? 'Earns' : 'Earns nothing'));
+      l3.appendChild(document.createTextNode(' ' + (r.pays ? '' : r.why + ' · ') + 'seen for ' + dur((d.now_ms - r.first_ms) / 1000)
+        + ' · earned about ' + money(r.earned) + ' in ' + dur(r.paid_s)));
+      c.appendChild(l3);
+      if (r.exit_price != null) {
+        c.appendChild(el('div', 'l3', 'If filled: exit order at ' + pc(r.exit_price) + (r.exit_pays ? ' earns ' + money(r.exit_est_day) + ' a day' : ' earns nothing now')
+          + ' · ' + (r.flat == null ? 'no way out at once in the books' : 'out at once: ' + signed(r.flat))));
+      }
+      c.addEventListener('click', function () { openBook(r.s); });
+      frag.appendChild(c);
+    });
+    if (!n) frag.appendChild(el('div', 'empty', d.read_at_ms ? 'You have no open orders.' : 'No data yet.'));
+    $('mine').replaceChildren(frag);
+
+    frag = document.createDocumentFragment();
+    d.days.forEach(function (day) {
+      var row = el('div', 'spot'), top = el('div', 'top');
+      top.appendChild(el('b', '', day.day + (day.open ? ' (not complete)' : '')));
+      top.appendChild(el('span', 'money', day.paid == null ? 'not posted' : 'paid ' + money(day.paid)));
+      top.appendChild(el('span', 'what', 'estimate ' + money(day.est) + ' · measured ' + day.hours + ' of 24 hours'));
+      top.appendChild(el('span', 'pct', day.ratio == null ? '' : 'paid ÷ estimate: ' + Math.round(day.ratio * 100) + '%'));
+      row.appendChild(top);
+      var posted = day.markets.filter(function (m) { return m.paid != null; }).length;
+      if (day.markets.length) row.appendChild(el('div', 'l3', posted + ' of ' + day.markets.length + ' markets posted'
+        + (day.paid != null && day.est_posted != null ? ' · estimate for the posted markets ' + money(day.est_posted) : '')));
+      var box = el('div', 'l3');
+      box.hidden = true;
+      day.markets.forEach(function (m) {
+        box.appendChild(el('div', '', lab(m.s)[1] + ' (' + lab(m.s)[0] + '): estimate ' + money(m.est) + ' · ' + (m.paid == null ? 'not posted' : 'paid ' + money(m.paid))));
+      });
+      row.appendChild(box);
+      row.addEventListener('click', function () { box.hidden = !box.hidden; });
+      frag.appendChild(row);
+    });
+    if (!d.days.length) frag.appendChild(el('div', 'empty', 'No day is measured yet.'));
+    $('mdays').replaceChildren(frag);
+    $('mpaidat').textContent = d.paid_at_ms ? 'payouts read at ' + clock(d.paid_at_ms) : 'payouts not read yet';
+
+    frag = document.createDocumentFragment();
+    var words = { placed: 'Placed', found: 'Found at the start', changed: 'Changed', left: 'Left the list' };
+    d.events.forEach(function (e) {
+      var row = el('div', 'row trade');
+      row.appendChild(el('div', 't', clock(e.ms)));
+      var nm = el('div', 'name', (words[e.kind] || e.kind) + ': ' + lab(e.s)[1] + ' ');
+      nm.appendChild(el('small', '', (e.side === 'bid' ? 'bid ' : 'ask ') + pc(e.price) + ' · ' + shares(e.qty) + (e.was ? ' (was ' + e.was + ')' : '')));
+      row.appendChild(nm);
+      row.appendChild(el('div', 'num', e.kind === 'left' ? money(e.earned) : money(e.est_day)));
+      row.appendChild(el('div', 'num', e.kind === 'left' ? 'earned' : 'a day'));
+      frag.appendChild(row);
+    });
+    if (!d.events.length) frag.appendChild(el('div', 'empty', 'No change since the server started.'));
+    $('mevents').replaceChildren(frag);
+  }
+
   function setTab(name) {
     S.tab = name;
-    ['rest', 'live'].forEach(function (k) {
+    ['rest', 'mine', 'live'].forEach(function (k) {
       $('tab-' + k).hidden = k !== name;
       $('tabb-' + k).className = k === name ? 'on' : '';
       $('tabb-' + k).setAttribute('aria-selected', k === name ? 'true' : 'false');
     });
-    if (name === 'rest') getSpots(); else layout();
+    if (name === 'rest') getSpots(); else if (name === 'mine') getMine(); else layout();
   }
   function press(id, on) { $(id).className = on ? 'on' : ''; $(id).setAttribute('aria-pressed', on ? 'true' : 'false'); }
 
@@ -562,6 +672,7 @@
     if (S.dirty || (S.sort !== 'name' && Object.keys(d.markets).length && Date.now() - (S.laidOut || 0) > 3000)) layout();
     if (S.open && d.markets[S.open]) book();
     if (S.tab === 'rest' && !S.spotsBusy && Date.now() - S.spotsAt > 5000) getSpots();
+    if (S.tab === 'mine' && !S.mineBusy && Date.now() - S.mineAt > 10000) getMine();
   }
   function tick() {
     S.timer = null;
@@ -606,6 +717,7 @@
   });
   $('tabb-rest').addEventListener('click', function () { setTab('rest'); });
   $('tabb-live').addEventListener('click', function () { setTab('live'); });
+  $('tabb-mine').addEventListener('click', function () { setTab('mine'); });
   $('k-pays').addEventListener('click', function () { S.kind = 'pays'; press('k-pays', true); press('k-wall', false); drawSpots(); });
   $('k-wall').addEventListener('click', function () { S.kind = 'wall'; press('k-pays', false); press('k-wall', true); drawSpots(); });
   $('k-stable').addEventListener('click', function () { S.stable = !S.stable; press('k-stable', S.stable); drawSpots(); });

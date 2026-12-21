@@ -1,0 +1,312 @@
+"""The account's own orders: read, estimated, and held against the pay."""
+
+import asyncio
+import json
+import os
+import re
+import tempfile
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from unittest import mock
+
+from recorder import core, live, main, mine, spots, terms
+from recorder.tests.test_live import get
+from recorder.tests.test_recorder import StandIn, book_frame, test_keys
+
+TERM = {"pid": "politics_10", "pool": 10.0, "target": 500.0, "df": 0.5, "max_spread": 0.055,
+        "event_n": 2, "side_pool": 2.5}
+SLUG = "pvwc-usp-oh-2028-11-07-rep"
+
+
+def book(levels):
+    return {str(p): str(q) for p, q in levels}
+
+
+def row(oid, intent, price, qty, slug=SLUG, state="ORDER_STATE_NEW", **more):
+    return {"id": oid, "marketSlug": slug, "intent": intent, "price": str(price),
+            "quantity": str(qty), "leavesQuantity": str(qty), "state": state, **more}
+
+
+class Reading(unittest.TestCase):
+    def test_each_intent_rests_on_its_own_side(self):
+        side = lambda intent: mine.order_of(row("1", intent, 0.4, 10))["side"]  # noqa: E731
+        self.assertEqual(side("ORDER_INTENT_BUY_LONG"), "bid")
+        self.assertEqual(side("ORDER_INTENT_SELL_SHORT"), "bid")      # buying a short back is a bid
+        self.assertEqual(side("ORDER_INTENT_BUY_SHORT"), "ask")       # opening a short is an ask
+        self.assertEqual(side("ORDER_INTENT_SELL_LONG"), "ask")
+        self.assertEqual(mine.order_of({**row("1", "", 0.4, 10), "side": "ORDER_SIDE_BUY"})["side"], "bid")
+
+    def test_a_finished_or_empty_row_is_not_an_order(self):
+        self.assertIsNone(mine.order_of(row("1", "ORDER_INTENT_BUY_LONG", 0.4, 10, state="ORDER_STATE_FILLED")))
+        self.assertIsNone(mine.order_of(row("", "ORDER_INTENT_BUY_LONG", 0.4, 10)))
+        part = mine.order_of({**row("1", "ORDER_INTENT_BUY_LONG", 0.4, 100), "leavesQuantity": "40"})
+        self.assertEqual(part["qty"], 40.0)                           # what still rests
+
+    def test_the_two_reads_are_signed_gets_and_follow_pages(self):
+        calls, signed = [], []
+
+        def fake(host, path, params):
+            calls.append((host, path, dict(params or {})))
+            if path == mine.ORDERS_PATH:
+                if not params:
+                    return {"orders": [row("1", "ORDER_INTENT_BUY_LONG", 0.4, 10)], "nextCursor": "c2"}
+                return {"orders": [row("2", "ORDER_INTENT_BUY_SHORT", 0.6, 5)], "eof": True}
+            if host.endswith("exchange.com"):
+                raise RuntimeError("HTTP 503")
+            if "pageToken" not in params:
+                return {"rewards": [{"date": "2026-12-21T00:00:00Z", "marketSlug": SLUG, "reward": "1.25",
+                                     "status": "paid"}], "nextPageToken": "t2"}
+            return {"rewards": [{"date": "2026-12-21", "marketSlug": "m-2", "reward": 0.5, "status": "PENDING"}]}
+        acct = mine.Account(lambda m, p: signed.append((m, p)) or {}, get=fake)
+        self.assertEqual([o["id"] for o in acct.open_orders()], ["1", "2"])
+        paid = acct.earnings("2026-12-07")
+        self.assertEqual([(r["date"], r["s"], r["usd"], r["status"]) for r in paid],
+                         [("2026-12-21", SLUG, 1.25, "PAID"), ("2026-12-21", "m-2", 0.5, "PENDING")])
+        self.assertEqual(calls[-1][0], mine.TRADE_API)                # the second host, after the first failed
+
+    def test_the_file_reads_two_paths_and_writes_nothing(self):
+        with open(os.path.join(main.HERE, "mine.py"), encoding="utf-8") as f:
+            text = f.read()
+        code = text.split('"""', 2)[2]
+        self.assertEqual(set(re.findall(r'"(/v1/[^"]*)"', code)),
+                         {"/v1/orders/open", "/v1/incentives/earnings"})
+        for word in ("requests.post", "requests.put", "requests.delete", "requests.patch", ".post(",
+                     "/cancel", "/modify", "from v3", "import v3", "from lite", "OrderDesk"):
+            self.assertFalse(word in code, f"mine.py mentions {word}")
+        self.assertEqual(len(re.findall(r"requests\.\w+\(", code)), 1)       # the one GET
+
+
+class Estimate(unittest.TestCase):
+    BIDS = [(.653, 96), (.652, 400), (.640, 1000)]
+    ASKS = [(.654, 50), (.655, 700), (.700, 900)]
+
+    def test_an_order_in_the_book_earns_what_joining_would_have(self):
+        me = {"id": "a", "side": "bid", "price": 0.653, "qty": 150.0}
+        with_me = book([(.653, 96 + 150)] + self.BIDS[1:])
+        got = spots.own_estimates(with_me, book(self.ASKS), 0.001, TERM, [me])[0]
+        band = spots.in_band(spots.levels_of(book(self.BIDS), True), (0.653 + 0.654) / 2, 0.055)
+        want = spots.join_share(band, True, 0.653, 150.0, 0.001, 0.5, 500.0)
+        self.assertAlmostEqual(got["share"], want)
+        self.assertAlmostEqual(got["est_day"], want * 2.5)
+        self.assertTrue(got["pays"])
+
+    def test_two_orders_on_one_side_each_get_their_part(self):
+        mine_ = [{"id": "a", "side": "bid", "price": 0.653, "qty": 100.0},
+                 {"id": "b", "side": "bid", "price": 0.652, "qty": 100.0}]
+        got = spots.own_estimates(book([(.653, 196), (.652, 500), (.640, 1000)]), book(self.ASKS),
+                                  0.001, TERM, mine_)
+        denom = 196 + 500 * 0.5
+        self.assertAlmostEqual(got[0]["share"], 100 / denom)
+        self.assertAlmostEqual(got[1]["share"], 100 * 0.5 / denom)
+
+    def test_why_an_order_earns_nothing(self):
+        far = spots.own_estimates(book(self.BIDS + [(.500, 300)]), book(self.ASKS), 0.001, TERM,
+                                  [{"id": "a", "side": "bid", "price": 0.5, "qty": 300.0}])[0]
+        self.assertEqual((far["est_day"], far["why"]), (0.0, "the order is too far from the midpoint"))
+        behind = spots.own_estimates(book([(.653, 600), (.652, 400)]), book(self.ASKS), 0.001, TERM,
+                                     [{"id": "a", "side": "bid", "price": 0.652, "qty": 400.0}])[0]
+        self.assertEqual(behind["why"], "orders at better prices fill the Target Size")
+        short = spots.own_estimates(book([(.653, 100)]), book(self.ASKS), 0.001, TERM,
+                                    [{"id": "a", "side": "bid", "price": 0.653, "qty": 100.0}])[0]
+        self.assertEqual(short["why"], "the bid side is under the Target Size")
+        other = spots.own_estimates(book(self.BIDS), book([(.654, 50)]), 0.001, TERM,
+                                    [{"id": "a", "side": "bid", "price": 0.653, "qty": 96.0}])[0]
+        self.assertEqual((other["est_day"], other["why"]), (0.0, "the ask side is under the Target Size"))
+
+    def test_the_list_ahead_of_the_book_counts_the_order_at_its_size(self):
+        got = spots.own_estimates(book(self.BIDS), book(self.ASKS), 0.001, TERM,
+                                  [{"id": "a", "side": "bid", "price": 0.653, "qty": 300.0}])[0]
+        self.assertAlmostEqual(got["share"], 300 / (300 + 400 * 0.5))
+
+
+def tracker(tmp=None):
+    lv = live.Live("b")
+    rec = core.Recorder()
+    lv.apply(rec.frame(book_frame(SLUG, [("0.653", "246"), ("0.652", "400"), ("0.640", "1000")],
+                                  [("0.654", "50"), ("0.655", "700"), ("0.700", "900")]), 1_000_000_000))
+    tm = terms.Terms(get=lambda params: {"programs": []})
+    tm.by_slug[SLUG] = dict(TERM)
+    tm.read_at = 1.0
+    return mine.Mine(lv, tm, os.path.join(tmp, "mine.json") if tmp else None)
+
+
+class Tracking(unittest.TestCase):
+    T0 = 1797811200.0            # 2026-12-21 00:00:00 UTC
+
+    def order(self, oid="a", price=0.653, qty=150.0, side="bid", slug=SLUG):
+        return {"id": oid, "s": slug, "side": side, "price": price, "qty": qty, "intent": "BUY_LONG",
+                "created": ""}
+
+    def test_found_placed_changed_left(self):
+        m = tracker()
+        m.take_orders([self.order("a")], self.T0)
+        m.take_orders([self.order("a"), self.order("b", 0.652, 50)], self.T0 + 20)
+        m.take_orders([self.order("a", qty=100.0)], self.T0 + 40)
+        self.assertEqual([(e["kind"], e["id"]) for e in m.events],
+                         [("found", "a"), ("placed", "b"), ("changed", "a"), ("left", "b")])
+        self.assertEqual(m.events[2]["was"], "150 at 0.653")
+        self.assertEqual(list(m.orders), ["a"])
+
+    def test_the_estimate_adds_up_while_the_order_rests_and_not_across_a_gap(self):
+        m = tracker()
+        m.take_orders([self.order("a")], self.T0)
+        m.sample(self.T0)
+        rate = m.orders["a"]["est_day"]
+        self.assertAlmostEqual(rate, 2.5 * 150 / (246 + 400 * 0.5))
+        self.assertEqual(m.orders["a"]["est_at_place"], rate)
+        self.assertEqual(m.events[0]["est_day"], round(rate, 4))        # the rate at the start, on its line
+        for i in range(1, 4):
+            m.sample(self.T0 + 20 * i)
+        self.assertAlmostEqual(m.orders["a"]["earned"], rate * 60 / 86400)
+        m.sample(self.T0 + 60 + 3600)                                   # an hour unseen: nothing added
+        self.assertAlmostEqual(m.orders["a"]["earned"], rate * 60 / 86400)
+        self.assertAlmostEqual(sum(m.hours.values()), rate * 60 / 86400)
+        self.assertAlmostEqual(sum(m.covered.values()), 60.0)
+
+    def test_an_order_in_a_market_with_no_terms_or_no_book_says_why(self):
+        m = tracker()
+        m.take_orders([self.order("z", slug="some-other-market")], self.T0)
+        m.sample(self.T0)
+        self.assertEqual(m.orders["z"]["why"], "no reward program on this market")
+        self.assertEqual(m.orders["z"]["est_day"], 0.0)
+
+    def test_the_estimate_is_held_against_the_exchanges_own_rows(self):
+        m = tracker()
+        m.take_orders([self.order("a")], self.T0)
+        m.sample(self.T0)
+        rate = m.orders["a"]["est_day"]
+        for i in range(1, 181):                                        # one hour, every 20 s
+            m.sample(self.T0 + 20 * i)
+        d = m.days(self.T0 + 3600)[0]
+        self.assertEqual((d["day"], d["paid"], d["ratio"], d["open"]), ("2026-12-21", None, None, True))
+        self.assertAlmostEqual(d["est"], rate / 24, places=3)
+        self.assertEqual(d["hours"], 1.0)
+        m.take_earnings([{"date": "2026-12-21", "s": SLUG, "usd": 0.02, "status": "PAID"},
+                         {"date": "2026-12-21", "s": "never-estimated", "usd": 0.5, "status": "PAID"},
+                         {"date": "2026-12-21", "s": "skipped-one", "usd": 9.0, "status": "SKIPPED"}],
+                        self.T0 + 90000)
+        d = m.days(self.T0 + 90000)[0]
+        self.assertFalse(d["open"])
+        self.assertAlmostEqual(d["paid"], 0.52)                        # the skipped row pays nothing
+        self.assertAlmostEqual(d["est_posted"], rate / 24, places=3)
+        self.assertAlmostEqual(d["ratio"], 0.52 / (rate / 24), places=1)
+        own = [x for x in d["markets"] if x["s"] == SLUG][0]
+        self.assertEqual(own["paid"], 0.02)
+
+    def test_the_state_file_brings_the_hours_back(self):
+        tmp = tempfile.mkdtemp()
+        m = tracker(tmp)
+        m.take_orders([self.order("a")], self.T0)
+        m.sample(self.T0)
+        m.sample(self.T0 + 20)
+        m.save(self.T0 + 20)
+        again = tracker(tmp)
+        self.assertEqual(again.hours, m.hours)
+        self.assertEqual(list(again.orders), ["a"])
+        again.take_orders([self.order("a")], self.T0 + 40)             # the same order is not "placed" again
+        self.assertEqual([e["kind"] for e in again.events], ["found"])
+
+    def test_the_view_has_what_the_page_shows(self):
+        m = tracker()
+        m.take_orders([self.order("a")], self.T0)
+        m.sample(self.T0)
+        v = m.view(self.T0 + 5)
+        o = v["orders"][0]
+        self.assertEqual((o["name"], o["group"], o["side"], o["pays"]), ("Ohio, Republican", "States", "bid", True))
+        self.assertEqual(o["exit_price"], 0.654)
+        self.assertAlmostEqual(v["est_day"], o["est_day"])
+        json.dumps(v)
+
+
+class Page(unittest.IsolatedAsyncioTestCase):
+    async def test_the_orders_are_never_served_without_a_key(self):
+        lv = live.Live("b")
+        view = lambda: {"orders": [{"id": "secret-order"}]}  # noqa: E731
+        open_srv = await live.Server(lv, mine=view).start(0, "127.0.0.1")        # no password set
+        try:
+            code, _h, body = await get(open_srv.port, "/live/mine.json")
+            self.assertEqual(code, 404)
+            self.assertNotIn(b"secret-order", body)
+        finally:
+            await open_srv.close()
+        srv = await live.Server(lv, password="pw", mine=view).start(0, "127.0.0.1")
+        try:
+            self.assertEqual((await get(srv.port, "/live/mine.json"))[0], 401)
+            self.assertEqual((await get(srv.port, "/live/mine.json?key=no"))[0], 401)
+            code, _h, body = await get(srv.port, "/live/mine.json", {"X-Dash-Key": "pw"})
+            self.assertEqual((code, json.loads(body)["orders"][0]["id"]), (200, "secret-order"))
+        finally:
+            await srv.close()
+
+    async def test_the_recorder_reads_the_orders_only_with_the_page_and_a_key(self):
+        import websockets
+        hits = []
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                hits.append((self.command, self.path.split("?")[0], bool(self.headers.get("X-PM-Signature"))))
+                body = json.dumps({"orders": [row("o-1", "ORDER_INTENT_BUY_LONG", "0.3", "25", slug="m-0")],
+                                   "rewards": [], "eof": True}).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+        stub = HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=stub.serve_forever, daemon=True).start()
+        secret, public = test_keys()
+        standin = StandIn(public)
+        tmp = tempfile.mkdtemp()
+        with open(os.path.join(tmp, "markets.txt"), "w") as f:
+            f.write("m-0\nm-1\n")
+        import socket
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            free = s.getsockname()[1]
+        try:
+            async with websockets.serve(standin.handler, "127.0.0.1", 0) as server:
+                port = server.sockets[0].getsockname()[1]
+                env = {"POLYMARKET_KEY_ID": "key-1", "POLYMARKET_SECRET_KEY": secret,
+                       "RECORDER_DIR": os.path.join(tmp, "out"), "RECORDER_CHUNK_S": "1",
+                       "RECORDER_REST_S": "0", "RECORDER_WS_URL": f"ws://127.0.0.1:{port}",
+                       "RECORDER_MARKETS_FILE": os.path.join(tmp, "markets.txt"),
+                       "RECORDER_HTTP_PORT": str(free), "RECORDER_TERMS": "0",
+                       "RECORDER_TRADE_API": f"http://127.0.0.1:{stub.server_address[1]}",
+                       "RECORDER_STATE_DIR": os.path.join(tmp, "state"), "DASH_PASSWORD": "pw"}
+                with mock.patch.object(main, "RECONNECT_MIN_S", 0.2), \
+                        mock.patch.object(main, "FIRST_STATUS_S", 0.5), \
+                        mock.patch.object(main, "MINE_EVERY_S", 0.3), \
+                        mock.patch.object(main, "say", lambda text: None):
+                    runner = main.Runner(env=env)
+                    task = asyncio.create_task(runner.run())
+                    await asyncio.sleep(2.0)
+                    code, _h, body = await get(free, "/live/mine.json", {"X-Dash-Key": "pw"})
+                    none = (await get(free, "/live/mine.json"))[0]
+                    runner.stop.set()
+                    await asyncio.wait_for(task, timeout=20)
+                    # without a page key the account is not read at all
+                    before = len(hits)
+                    runner2 = main.Runner(env={k: v for k, v in env.items() if k != "DASH_PASSWORD"})
+                    task2 = asyncio.create_task(runner2.run())
+                    await asyncio.sleep(1.2)
+                    runner2.stop.set()
+                    await asyncio.wait_for(task2, timeout=20)
+        finally:
+            stub.shutdown()
+            stub.server_close()
+        d = json.loads(body)
+        self.assertEqual((code, none), (200, 401))
+        self.assertEqual([(o["id"], o["s"], o["side"], o["qty"]) for o in d["orders"]], [("o-1", "m-0", "bid", 25.0)])
+        self.assertEqual(d["orders"][0]["why"], "the reward terms are not read yet")
+        self.assertTrue(all(h[0] == "GET" and h[2] for h in hits))               # signed GETs only
+        self.assertEqual({h[1] for h in hits}, {"/v1/orders/open", "/v1/incentives/earnings"})
+        self.assertIsNone(runner2.mine)
+        self.assertEqual(len(hits), before)
+        self.assertTrue(os.path.exists(os.path.join(tmp, "state", "mine.json")))  # saved at the stop
+
+
+if __name__ == "__main__":
+    unittest.main()
