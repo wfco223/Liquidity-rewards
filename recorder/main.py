@@ -28,6 +28,8 @@ Settings (environment; every one has a default):
   RECORDER_WS_URL       the socket (tests point it at a stand-in)
   RECORDER_HTTP_PORT    serve the live page here (recorder/live.py);
                         APP=recorder serves it on $PORT. Unset = no page
+  RECORDER_WIDGET       0 = do not serve /widget.json (the phone widget's
+                        summary, which needs no key — recorder/summary.py)
   RECORDER_MINE         0 = do not read the account's own orders (they are
                         read only with the live page on and DASH_PASSWORD set)
   RECORDER_TERMS        0 = do not read the reward terms (the page's
@@ -51,6 +53,7 @@ from .live import Live, Server, port_from
 from .mine import EARNINGS_EVERY_S, MINE_EVERY_S, Account, Mine, utc_day
 from .sink import Chunk, GitHubStore, LocalStore, Spool, iso
 from .spots import PAST_EVERY_S, Past, rows as spot_rows
+from . import summary
 from .terms import HOST as TERMS_HOST, Terms
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -194,6 +197,7 @@ class Runner:
         self.mine = None
         self.past = Past()
         self._spots_cache: dict = {}
+        self._widget_cache = None
         self.stop = asyncio.Event()
         self._upload_lock = asyncio.Lock()
 
@@ -552,6 +556,20 @@ class Runner:
                 self.past.sample(self.live, self.terms, time.time())
             await self._sleep(PAST_EVERY_S)
 
+    def widget_view(self) -> dict:
+        """What /widget.json answers, worked out at most once in ten
+        seconds (recorder/summary.py)."""
+        now = time.time()
+        if self._widget_cache and now - self._widget_cache[0] < 10.0:
+            return self._widget_cache[1]
+        rows = spot_rows(self.live, self.terms, summary.STAKE, 60.0, int(now * 1000), self.past)
+        got = summary.build(self.status(), rows,
+                            self.mine.view(now) if self.mine is not None else None,
+                            set(self.mine.by_market) if self.mine is not None else set(),
+                            int(now * 1000), bool(self.terms.by_slug))
+        self._widget_cache = (now, got)
+        return got
+
     def spots_view(self, stake: float, window_min: float) -> dict:
         """What /live/spots.json answers; worked out at most once in two
         seconds for the same question."""
@@ -605,7 +623,10 @@ class Runner:
                                          self.env.get("DASH_PASSWORD", ""),
                                          spots=self.spots_view,
                                          mine=(lambda: self.mine.view(time.time()))
-                                         if self.mine is not None else None).start(port)
+                                         if self.mine is not None else None,
+                                         widget=self.widget_view
+                                         if self.env.get("RECORDER_WIDGET", "1") != "0"
+                                         else None).start(port)
                 if self.mine is not None:
                     tasks.append(asyncio.create_task(self.mine_loop()))
                 if self.env.get("RECORDER_TERMS", "1") != "0":

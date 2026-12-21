@@ -100,6 +100,18 @@ and a test holds the file to those two.
 - Nothing of this goes to GitHub (the repository is public). The state is
   a file on the container's disk; a new deployment starts it again.
 
+### The phone widget's summary
+
+`/widget.json` (`recorder/summary.py`) is the one answer about the account
+that is served WITHOUT the page key, because a Home Screen widget cannot
+hold a key. Owner, 2026-12-21, told that anyone with the app's address
+could read it and offered a version with no order details: "I'd be more
+comfortable with much more being shown." It holds his resting orders
+(market, side, price, size, what each earns, the prediction), the measured
+and paid dollars per day, and the best market sides he has no order in. It
+never holds an order id, a key, a balance or a position.
+`RECORDER_WIDGET=0` turns it off.
+
 ## Reading status.json
 
 - `markets.heard` of `markets.listed`: how many markets have sent a book.
