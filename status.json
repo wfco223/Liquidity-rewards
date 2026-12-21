@@ -1,8 +1,8 @@
 {
- "written": "2026-12-21T06:00:01Z",
+ "written": "2026-12-21T06:15:01Z",
  "boot": "6b288523",
  "started": "2026-12-21T01:47:15Z",
- "uptime_hours": 4.21,
+ "uptime_hours": 4.46,
  "read_only": true,
  "markets": {
   "listed": 162,
@@ -17,9 +17,9 @@
   "0": {
    "state": "live",
    "markets": 162,
-   "connects": 5,
-   "last_close": "ConnectionClosedOK: received 1001 (going away) max connection age; then sent 1001 (going away) max connection age",
-   "since": "2026-12-21T05:36:13Z"
+   "connects": 6,
+   "last_close": "ConnectionClosedOK: received 1001 (going away) server shutting down; then sent 1001 (going away) server shutting down",
+   "since": "2026-12-21T06:13:09Z"
   },
   "1": {
    "state": "idle",
@@ -29,32 +29,32 @@
   }
  },
  "counts": {
-  "frames": 167183,
-  "books_same": 5669,
-  "books_full": 810,
-  "books_changed": 160636,
-  "trades": 68,
+  "frames": 177405,
+  "books_same": 5917,
+  "books_full": 972,
+  "books_changed": 170446,
+  "trades": 70,
   "unknown": 0,
   "refused": 0,
   "bad": 0
  },
- "lines": 165277,
- "files_cut": 17,
- "last_frame_age_s": 0.0,
+ "lines": 175474,
+ "files_cut": 18,
+ "last_frame_age_s": 0.8,
  "lag_ms": {
   "samples": 5000,
-  "p50": 120.5,
-  "p95": 194.0
+  "p50": 119.0,
+  "p95": 192.4
  },
  "trade_check": {
-  "markets_with_trades": 4,
-  "agree": 4,
+  "markets_with_trades": 1,
+  "agree": 1,
   "differ": 0,
   "differ_sample": {}
  },
  "rest_check": {
-  "reads": 1000,
-  "same_version_equal": 974,
+  "reads": 1059,
+  "same_version_equal": 1032,
   "same_version_differ": 0,
   "errors": 0,
   "http_429": 0,
@@ -62,13 +62,13 @@
  },
  "files": {
   "store": "wfco223/Liquidity-rewards branch recorder-data",
-  "files_uploaded": 17,
-  "bytes_uploaded": 4799498,
+  "files_uploaded": 18,
+  "bytes_uploaded": 5106593,
   "files_waiting": 0,
   "bytes_waiting": 0,
   "files_lost": 0,
   "lost_sample": [],
-  "last_file": "rec/2026-12-21/20261221T054500Z-6b288523-00016.jsonl.gz",
+  "last_file": "rec/2026-12-21/20261221T060000Z-6b288523-00017.jsonl.gz",
   "last_error": ""
  },
  "errors": []
