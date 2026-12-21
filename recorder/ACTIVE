@@ -1,0 +1,3 @@
+The recorder runs beside the app while this file ships in the image
+(launcher.recorder_wanted). Deleting it and deploying stops the recorder;
+the app is not affected either way.
