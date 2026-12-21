@@ -1,8 +1,8 @@
 {
- "written": "2026-12-21T22:39:52Z",
- "boot": "6b2959d9",
- "started": "2026-12-21T16:54:49Z",
- "uptime_hours": 5.75,
+ "written": "2026-12-21T22:41:17Z",
+ "boot": "6b29aad1",
+ "started": "2026-12-21T22:40:17Z",
+ "uptime_hours": 0.02,
  "read_only": true,
  "markets": {
   "listed": 162,
@@ -15,11 +15,11 @@
  },
  "connections": {
   "0": {
-   "state": "reconnecting",
+   "state": "live",
    "markets": 162,
-   "connects": 8,
-   "last_close": "stopping",
-   "since": "2026-12-21T22:23:10Z"
+   "connects": 1,
+   "last_close": "",
+   "since": "2026-12-21T22:40:18Z"
   },
   "1": {
    "state": "idle",
@@ -29,81 +29,32 @@
   }
  },
  "counts": {
-  "frames": 239646,
-  "books_same": 10131,
-  "books_full": 1296,
-  "books_changed": 227949,
-  "trades": 270,
+  "frames": 859,
+  "books_same": 42,
+  "books_full": 162,
+  "books_changed": 655,
+  "trades": 0,
   "unknown": 0,
   "refused": 0,
   "bad": 0
  },
- "lines": 234784,
- "files_cut": 24,
- "last_frame_age_s": 2.6,
+ "lines": 820,
+ "files_cut": 0,
+ "last_frame_age_s": 0.3,
  "lag_ms": {
-  "samples": 5000,
-  "p50": 108.7,
-  "p95": 162.1
+  "samples": 655,
+  "p50": 79.8,
+  "p95": 130.4
  },
  "trade_check": {
-  "markets_with_trades": 64,
-  "agree": 1,
-  "differ": 63,
-  "differ_sample": {
-   "enwc-uspres-nom-dem-2028-aleocc": [
-    "0",
-    "156246.00"
-   ],
-   "enwc-uspres-nom-dem-2028-andbes": [
-    "0",
-    "363398.00"
-   ],
-   "enwc-uspres-nom-dem-2028-gavnew": [
-    "609.66",
-    "425372.66"
-   ],
-   "enwc-uspres-nom-dem-2028-jamtal": [
-    "0",
-    "280523.00"
-   ],
-   "enwc-uspres-nom-dem-2028-jonoss": [
-    "0",
-    "498923.00"
-   ],
-   "enwc-uspres-nom-dem-2028-jossha": [
-    "0",
-    "89687.0"
-   ],
-   "enwc-uspres-nom-dem-2028-petbut": [
-    "0",
-    "199549.00"
-   ],
-   "enwc-uspres-nom-dem-2028-rahema": [
-    "0",
-    "228609.00"
-   ],
-   "enwc-uspres-nom-dem-2028-rokha": [
-    "0",
-    "113313.00"
-   ],
-   "enwc-uspres-nom-rep-2028-gleyou": [
-    "0",
-    "47282.00"
-   ],
-   "enwc-uspres-nom-rep-2028-jdvan": [
-    "0",
-    "133197.02"
-   ],
-   "enwc-uspres-nom-rep-2028-marrub": [
-    "1.27",
-    "280480.27"
-   ]
-  }
+  "markets_with_trades": 0,
+  "agree": 0,
+  "differ": 0,
+  "differ_sample": {}
  },
  "rest_check": {
-  "reads": 1365,
-  "same_version_equal": 1302,
+  "reads": 2,
+  "same_version_equal": 2,
   "same_version_differ": 0,
   "errors": 0,
   "http_429": 0,
@@ -111,13 +62,13 @@
  },
  "files": {
   "store": "wfco223/Liquidity-rewards branch recorder-data",
-  "files_uploaded": 24,
-  "bytes_uploaded": 6957947,
+  "files_uploaded": 0,
+  "bytes_uploaded": 0,
   "files_waiting": 0,
   "bytes_waiting": 0,
   "files_lost": 0,
   "lost_sample": [],
-  "last_file": "rec/2026-12-21/20261221T223000Z-6b2959d9-00023.jsonl.gz",
+  "last_file": "",
   "last_error": ""
  },
  "errors": []
