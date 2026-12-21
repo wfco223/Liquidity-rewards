@@ -1,8 +1,8 @@
 {
- "written": "2026-12-21T21:15:01Z",
+ "written": "2026-12-21T21:30:01Z",
  "boot": "6b2959d9",
  "started": "2026-12-21T16:54:49Z",
- "uptime_hours": 4.34,
+ "uptime_hours": 4.59,
  "read_only": true,
  "markets": {
   "listed": 162,
@@ -17,9 +17,9 @@
   "0": {
    "state": "live",
    "markets": 162,
-   "connects": 5,
+   "connects": 6,
    "last_close": "ConnectionClosedOK: received 1001 (going away) max connection age; then sent 1001 (going away) max connection age",
-   "since": "2026-12-21T20:31:54Z"
+   "since": "2026-12-21T21:30:00Z"
   },
   "1": {
    "state": "idle",
@@ -29,37 +29,32 @@
   }
  },
  "counts": {
-  "frames": 177859,
-  "books_same": 6384,
-  "books_full": 810,
-  "books_changed": 170461,
-  "trades": 204,
+  "frames": 188688,
+  "books_same": 6992,
+  "books_full": 972,
+  "books_changed": 180506,
+  "trades": 218,
   "unknown": 0,
   "refused": 0,
   "bad": 0
  },
- "lines": 175429,
- "files_cut": 18,
- "last_frame_age_s": 0.1,
+ "lines": 185873,
+ "files_cut": 19,
+ "last_frame_age_s": 0.0,
  "lag_ms": {
   "samples": 5000,
-  "p50": 141.5,
-  "p95": 218.0
+  "p50": 136.2,
+  "p95": 188.8
  },
  "trade_check": {
-  "markets_with_trades": 13,
-  "agree": 12,
-  "differ": 1,
-  "differ_sample": {
-   "enwc-uspres-nom-rep-2028-thomas": [
-    "15848.13",
-    "17394.52"
-   ]
-  }
+  "markets_with_trades": 0,
+  "agree": 0,
+  "differ": 0,
+  "differ_sample": {}
  },
  "rest_check": {
-  "reads": 1029,
-  "same_version_equal": 1009,
+  "reads": 1088,
+  "same_version_equal": 1060,
   "same_version_differ": 0,
   "errors": 0,
   "http_429": 0,
@@ -67,13 +62,13 @@
  },
  "files": {
   "store": "wfco223/Liquidity-rewards branch recorder-data",
-  "files_uploaded": 18,
-  "bytes_uploaded": 5184464,
+  "files_uploaded": 19,
+  "bytes_uploaded": 5481499,
   "files_waiting": 0,
   "bytes_waiting": 0,
   "files_lost": 0,
   "lost_sample": [],
-  "last_file": "rec/2026-12-21/20261221T210000Z-6b2959d9-00017.jsonl.gz",
+  "last_file": "rec/2026-12-21/20261221T211500Z-6b2959d9-00018.jsonl.gz",
   "last_error": ""
  },
  "errors": []
