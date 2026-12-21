@@ -41,6 +41,7 @@ GRID = (50.0, 100.0, 250.0, 500.0, 1000.0)    # the page's order sizes
 PAST_EVERY_S = 60.0           # one reading a minute
 PAST_KEEP = 360               # six hours of them
 WINDOWS = (("1h", 3600.0), ("6h", 6 * 3600.0))
+UNKNOWN = -1.0                # in a kept book reading, in place of the midpoint: not recorded from here
 
 
 def levels_of(side: dict, best_high: bool) -> list[tuple[float, float]]:
@@ -388,9 +389,52 @@ class Past:
         vals = arr[i:]
         if not len(vals):
             return None
+        # the minutes are the readings there are: a stretch with none
+        # (a restart, a hole in the recorded files) is not counted
         return {"avg": sum(vals) / len(vals), "lo": min(vals), "hi": max(vals),
                 "on": sum(1 for v in vals if v > 0) / len(vals),
-                "min": round((times[-1] - times[i]) / 60.0 + 1.0, 1)}
+                "min": round(len(vals) * PAST_EVERY_S / 60.0, 1)}
+
+    def unknown_from(self, when: float) -> None:
+        """From `when` the books were not recorded: an order priced over
+        the past (`order`) leaves the time out until the next reading."""
+        for d in self.snaps.values():
+            if d and d[-1][1] != UNKNOWN and d[-1][0] < when:
+                d.append((when, UNKNOWN, (), ()))
+
+    def prepend(self, old: "Past") -> int:
+        """Put the readings of an earlier time (recorder/refill.py) in
+        front of this one's. Only readings older than this one's first
+        are taken, market by market. Returns the readings added, counted
+        on the market with the most."""
+        most = 0
+        for slug, ot in old.t.items():
+            mine = self.t.get(slug)
+            cut = mine[0] if mine else (self.at or float("inf"))
+            k = 0
+            while k < len(ot) and ot[k] < cut - PAST_EVERY_S / 2:
+                k += 1
+            if not k:
+                continue
+            room = max(PAST_KEEP - (len(mine) if mine else 0), 0)
+            lo = max(k - room, 0)
+            self.t[slug] = array("d", ot[lo:k]) + (mine if mine else array("d"))
+            n_mine = len(mine) if mine else 0
+            for side in ("bid", "ask"):
+                for stake in GRID:
+                    key = (slug, side, stake)
+                    og, mg = old.grid.get(key), self.grid.get(key)
+                    front = array("f", og[lo:k]) if og is not None and len(og) == len(ot) \
+                        else array("f", [0.0] * (k - lo))
+                    back = mg if mg is not None and len(mg) == n_mine else array("f", [0.0] * n_mine)
+                    self.grid[key] = front + back
+            keep = [x for x in old.snaps.get(slug, ()) if x[0] < cut]
+            if keep:
+                if keep[-1][1] != UNKNOWN and cut - ot[k - 1] > 2 * PAST_EVERY_S and cut != float("inf"):
+                    keep.append((ot[k - 1] + PAST_EVERY_S, UNKNOWN, (), ()))
+                self.snaps[slug] = collections.deque(keep + list(self.snaps.get(slug, ())))
+            most = max(most, k - lo)
+        return most
 
     def order(self, slug: str, side: str, price: float, qty: float, tick: float, term: dict,
               before: float, window_s: float) -> dict | None:
@@ -405,7 +449,7 @@ class Past:
         for i, snap in enumerate(snaps):
             lo = max(snap[0], start)
             hi = min(snaps[i + 1][0] if i + 1 < len(snaps) else end, end)
-            if hi <= lo:
+            if hi <= lo or snap[1] == UNKNOWN:
                 continue
             total += est_in(snap, side, price, qty, tick, term) * (hi - lo)
             covered += hi - lo
@@ -448,6 +492,19 @@ class History:
             return
         while d and d[0][0] < ms - HIST_KEEP_MS:
             d.popleft()
+
+    def prepend(self, old: "History") -> None:
+        """Put an earlier time's best prices and trades (recorder/
+        refill.py) in front of what was seen since the start."""
+        for mine_all, old_all in ((self.touch, old.touch), (self.trades, old.trades)):
+            for slug, od in old_all.items():
+                mine = mine_all.get(slug)
+                first = mine[0][0] if mine else None
+                keep = [e for e in od if first is None or e[0] < first]
+                if keep:
+                    mine_all[slug] = collections.deque(keep + list(mine or ()), maxlen=HIST_MAX)
+        for slug, ms in old.first_ms.items():
+            self.first_ms[slug] = min(ms, self.first_ms.get(slug, ms))
 
     def forget(self, keep: set[str]) -> None:
         for store in (self.touch, self.trades, self.first_ms):

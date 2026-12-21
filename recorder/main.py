@@ -53,7 +53,7 @@ from .live import Live, Server, port_from
 from .mine import EARNINGS_EVERY_S, MINE_EVERY_S, Account, Mine, utc_day
 from .sink import Chunk, GitHubStore, LocalStore, Spool, iso
 from .spots import PAST_EVERY_S, Past, rows as spot_rows
-from . import summary
+from . import refill, summary
 from .terms import HOST as TERMS_HOST, Terms
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -196,6 +196,9 @@ class Runner:
         # page on AND a page key set, so they are never shown openly
         self.mine = None
         self.past = Past()
+        # the six hours before this start, read back once from the
+        # recorded files on the public data branch (recorder/refill.py)
+        self.refill = {"state": "off", "error": ""}
         self._spots_cache: dict = {}
         self._widget_cache = None
         self.stop = asyncio.Event()
@@ -484,9 +487,11 @@ class Runner:
     def live_status(self) -> dict:
         """The part of the report the live page shows."""
         full = self.status()
-        return {k: full[k] for k in ("written", "started", "uptime_hours", "markets",
-                                     "connections", "last_frame_age_s", "lag_ms",
-                                     "trade_check", "rest_check", "files")}
+        out = {k: full[k] for k in ("written", "started", "uptime_hours", "markets",
+                                    "connections", "last_frame_age_s", "lag_ms",
+                                    "trade_check", "rest_check", "files")}
+        out["refill"] = dict(self.refill)
+        return out
 
     async def terms_loop(self) -> None:
         """The watched markets' reward terms every TERMS_EVERY_S, and the
@@ -555,6 +560,42 @@ class Runner:
             if self.terms.by_slug:
                 self.past.sample(self.live, self.terms, time.time())
             await self._sleep(PAST_EVERY_S)
+
+    async def refill_loop(self) -> None:
+        """Once after a start: the readings of the last six hours from
+        the recorded files, put in front of the live ones. Read-only,
+        public, no key. Three tries, then the averages just grow."""
+        self.refill = {"state": "waiting", "error": ""}
+        while not self.stop.is_set() and not (self.terms.by_slug and self.past.at):
+            await self._sleep(2.0)
+        source = refill.Source(self.repo, self.env.get("RECORDER_BRANCH", "recorder-data"),
+                               token=self.token)
+        for attempt in range(3):
+            if self.stop.is_set():
+                return
+            self.refill = {"state": "reading", "error": self.refill.get("error", "")}
+            try:
+                got = await asyncio.to_thread(refill.build, source, dict(self.terms.by_slug),
+                                              time.time(), stop=self.stop.is_set)
+            except Exception as e:  # noqa: BLE001 — the live readings go on without it
+                self.refill = {"state": "failed", "error": f"{type(e).__name__}: {e}"}
+                self._err(f"refill: {type(e).__name__}: {e}")
+                await self._sleep(120.0)
+                continue
+            # joined here, on the loop's own thread, between two readings
+            rep = got["report"]
+            added = self.past.prepend(got["past"])
+            self.live.hist.prepend(got["hist"])
+            self._spots_cache.clear()
+            self._widget_cache = None
+            self.refill = {"state": "done", "error": "", "files": rep["files"],
+                           "skipped": rep["skipped"], "gaps": rep["gaps"],
+                           "minutes": added, "took_s": rep["seconds"],
+                           "from": iso(rep["first"]) if rep["first"] else "",
+                           "to": iso(rep["last"]) if rep["last"] else ""}
+            say(f"refill: {added} minutes of readings from {rep['files']} recorded files "
+                f"({rep['gaps']} gaps, {rep['skipped']} files not read) in {rep['seconds']}s")
+            return
 
     def widget_view(self) -> dict:
         """What /widget.json answers, worked out at most once in ten
@@ -632,6 +673,8 @@ class Runner:
                 if self.env.get("RECORDER_TERMS", "1") != "0":
                     tasks.append(asyncio.create_task(self.terms_loop()))
                     tasks.append(asyncio.create_task(self.past_loop()))
+                    if self.env.get("RECORDER_REFILL", "1") != "0":
+                        tasks.append(asyncio.create_task(self.refill_loop()))
                 say(f"live page on port {self.http.port}"
                     + ("" if self.env.get("DASH_PASSWORD") else " — no key set, open"))
             except OSError as e:
