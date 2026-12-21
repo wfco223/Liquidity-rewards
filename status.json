@@ -1,8 +1,8 @@
 {
- "written": "2026-12-21T13:00:01Z",
+ "written": "2026-12-21T13:15:01Z",
  "boot": "6b2908d5",
  "started": "2026-12-21T11:09:09Z",
- "uptime_hours": 1.85,
+ "uptime_hours": 2.1,
  "read_only": true,
  "markets": {
   "listed": 162,
@@ -17,9 +17,9 @@
   "0": {
    "state": "live",
    "markets": 162,
-   "connects": 2,
+   "connects": 3,
    "last_close": "ConnectionClosedOK: received 1001 (going away) max connection age; then sent 1001 (going away) max connection age",
-   "since": "2026-12-21T12:17:17Z"
+   "since": "2026-12-21T13:09:13Z"
   },
   "1": {
    "state": "idle",
@@ -29,37 +29,32 @@
   }
  },
  "counts": {
-  "frames": 75632,
-  "books_same": 2265,
-  "books_full": 324,
-  "books_changed": 73020,
-  "trades": 23,
+  "frames": 85936,
+  "books_same": 2533,
+  "books_full": 486,
+  "books_changed": 82890,
+  "trades": 27,
   "unknown": 0,
   "refused": 0,
   "bad": 0
  },
- "lines": 75105,
- "files_cut": 8,
- "last_frame_age_s": 0.2,
+ "lines": 85365,
+ "files_cut": 9,
+ "last_frame_age_s": 0.1,
  "lag_ms": {
   "samples": 5000,
-  "p50": 100.5,
-  "p95": 165.4
+  "p50": 100.0,
+  "p95": 162.4
  },
  "trade_check": {
-  "markets_with_trades": 9,
-  "agree": 8,
-  "differ": 1,
-  "differ_sample": {
-   "paccc-usho-general-2028-11-07-dem": [
-    "11.22",
-    "33.00"
-   ]
-  }
+  "markets_with_trades": 1,
+  "agree": 1,
+  "differ": 0,
+  "differ_sample": {}
  },
  "rest_check": {
-  "reads": 439,
-  "same_version_equal": 433,
+  "reads": 499,
+  "same_version_equal": 492,
   "same_version_differ": 0,
   "errors": 0,
   "http_429": 0,
@@ -67,13 +62,13 @@
  },
  "files": {
   "store": "wfco223/Liquidity-rewards branch recorder-data",
-  "files_uploaded": 8,
-  "bytes_uploaded": 2194751,
+  "files_uploaded": 9,
+  "bytes_uploaded": 2509804,
   "files_waiting": 0,
   "bytes_waiting": 0,
   "files_lost": 0,
   "lost_sample": [],
-  "last_file": "rec/2026-12-21/20261221T124500Z-6b2908d5-00007.jsonl.gz",
+  "last_file": "rec/2026-12-21/20261221T130000Z-6b2908d5-00008.jsonl.gz",
   "last_error": ""
  },
  "errors": []
