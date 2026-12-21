@@ -14,6 +14,20 @@ account call.
 | Its health | `status.json` on branch `recorder-data`, rewritten with every file |
 | On / off | the file `recorder/ACTIVE` (delete it and deploy to stop), or `RECORDER=0` in the app's settings |
 
+## The live page
+
+`recorder/live.py` serves one page that shows what the recorder hears, as
+it hears it: the trades, the best bid and ask of every market, and one
+market's order book on a tap. The page asks for new data once a second.
+It is read-only, like the rest: GET only, no account data.
+
+- It is on when `RECORDER_HTTP_PORT` is set, or when `APP=recorder` (the
+  launcher then starts no trading app and the recorder takes `$PORT`).
+- With `DASH_PASSWORD` set the page asks for that key once. With none
+  set the page is open to anyone who has the address.
+- The page is built from the same lines that go into the files, so the
+  page and the record cannot disagree.
+
 ## Reading status.json
 
 - `markets.heard` of `markets.listed`: how many markets have sent a book.

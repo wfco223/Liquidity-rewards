@@ -26,6 +26,8 @@ Settings (environment; every one has a default):
   RECORDER_REST_S       seconds between REST checks     15   (0 = off)
   RECORDER_DIR          write files to this folder instead of GitHub
   RECORDER_WS_URL       the socket (tests point it at a stand-in)
+  RECORDER_HTTP_PORT    serve the live page here (recorder/live.py);
+                        APP=recorder serves it on $PORT. Unset = no page
 """
 
 from __future__ import annotations
@@ -41,6 +43,7 @@ import sys
 import time
 
 from .core import Recorder
+from .live import Live, Server, port_from
 from .sink import Chunk, GitHubStore, LocalStore, Spool, iso
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -172,6 +175,9 @@ class Runner:
         self.bad: set[str] = set()
         self.verify_needed = False
         self.chunk = Chunk(self.boot, self.seq, self.started, 0)
+        # the live page's view, built from the same lines the files get
+        self.live = Live(self.boot)
+        self.http = None
         self.stop = asyncio.Event()
         self._upload_lock = asyncio.Lock()
 
@@ -207,6 +213,7 @@ class Runner:
                 was = len(self.markets)
                 self.markets, self.markets_from = got, where
                 self.rec.forget(set(got))
+                self.live.forget(set(got))
                 self.generation += 1
                 say(f"market list from {where}: {len(got)} markets (was {was})")
             await self._sleep(MARKETS_REFRESH_S)
@@ -273,6 +280,7 @@ class Runner:
         if not lines:
             return
         self.chunk.add(lines)
+        self.live.apply(lines)
         for line in lines:
             if line["t"] == "e":
                 self.verify_needed = True
@@ -327,6 +335,7 @@ class Runner:
                 self.bad |= found
                 self.markets = [s for s in self.markets if s not in self.bad]
                 self.rec.forget(set(self.markets))
+                self.live.forget(set(self.markets))
                 self.generation += 1
                 self._err(f"{len(found)} listed markets are unknown to the exchange "
                           f"and were dropped: {', '.join(sorted(found)[:8])}")
@@ -452,6 +461,13 @@ class Runner:
             "errors": self.errors[-10:],
         }
 
+    def live_status(self) -> dict:
+        """The part of the report the live page shows."""
+        full = self.status()
+        return {k: full[k] for k in ("written", "started", "uptime_hours", "markets",
+                                     "connections", "last_frame_age_s", "lag_ms",
+                                     "trade_check", "rest_check", "files")}
+
     def _err(self, text: str) -> None:
         self.errors.append(f"{iso(time.time())} {text}"[:240])
         del self.errors[:-50]
@@ -473,7 +489,18 @@ class Runner:
                  asyncio.create_task(self.rest_loop()),
                  asyncio.create_task(self.verify_loop())]
         tasks += [asyncio.create_task(self.socket_loop(i)) for i in range(MAX_CONNS)]
+        port = port_from(self.env)
+        if port:
+            try:
+                self.http = await Server(self.live, self.live_status,
+                                         self.env.get("DASH_PASSWORD", "")).start(port)
+                say(f"live page on port {self.http.port}"
+                    + ("" if self.env.get("DASH_PASSWORD") else " — no key set, open"))
+            except OSError as e:
+                self._err(f"live page: {e}")
         await self.stop.wait()
+        if self.http is not None:
+            await self.http.close()
         await asyncio.wait(tasks, timeout=8)
         for t in tasks:
             t.cancel()
@@ -489,6 +516,15 @@ def main() -> int:
     runner_env = os.environ
     if not (runner_env.get("POLYMARKET_KEY_ID") and runner_env.get("POLYMARKET_SECRET_KEY")):
         say("exchange keys not set — nothing to do")
+        if port_from(runner_env):
+            # the page still answers (and the platform's health check
+            # passes), and says why nothing is recorded
+            async def idle() -> None:
+                await Server(Live(), password=runner_env.get("DASH_PASSWORD", ""),
+                             note="The exchange keys are not set. Nothing is recorded."
+                             ).start(port_from(runner_env))
+                await asyncio.Event().wait()
+            asyncio.run(idle())
         # stay up quietly: an exit would have the launcher restart this forever
         while True:
             time.sleep(3600)
