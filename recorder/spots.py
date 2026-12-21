@@ -149,6 +149,74 @@ def market_spots(bids: dict, asks: dict, tick: float, term: dict, stake_usd: flo
     return out
 
 
+def walk(levels, qty: float):
+    """The average price for `qty` traded against `levels` (best first),
+    or None when they do not hold that much."""
+    left, paid = qty, 0.0
+    for p, q in levels:
+        take = min(left, q)
+        paid += take * p
+        left -= take
+        if left <= EPS:
+            return paid / qty
+    return None
+
+
+def pair_of(slug: str) -> str | None:
+    """The other outcome of a two-outcome event (a state, the party, the
+    House): "...-dem" <-> "...-rep". None for anything else."""
+    if slug.endswith("-dem"):
+        return slug[:-3] + "rep"
+    if slug.endswith("-rep"):
+        return slug[:-3] + "dem"
+    return None
+
+
+def if_filled(side: str, price: float, qty: float, bids: dict, asks: dict, tick: float,
+              term: dict, pair_bids: dict | None, pair_asks: dict | None) -> dict:
+    """The ways out once an order of `qty` at `price` has filled, on the
+    books as they stand (a fill usually comes with a move against the
+    order, so these are the kind end of the range). Dollars, before fees;
+    None where the books cannot say.
+
+      rest   an exit order resting on the other side of the same market:
+             the price it would join, what it would earn a day while it
+             waits, and the gain or loss if it fills there;
+      back   trading out at once against the orders that remain;
+      hedge  trading the other outcome of a two-outcome event and holding
+             both to the end: one of the two pays $1.
+    """
+    b, a = levels_of(bids, True), levels_of(asks, False)
+    long = side == "bid"
+    out = {"rest_price": None, "rest_est_day": 0.0, "rest_gain": None, "rest_kind": "empty",
+           "back": None, "hedge": None, "flat": None}
+    exit_levels = a if long else b
+    if exit_levels:
+        exit_price = exit_levels[0][0]
+        col = max((1.0 - exit_price) if long else exit_price, tick)
+        m = market_spots(bids, asks, tick, term, qty * col)
+        r = m["sides"]["ask" if long else "bid"]
+        out.update(rest_price=exit_price, rest_kind=r["kind"],
+                   rest_est_day=r["est_day"] if r["kind"] == "pays" else 0.0,
+                   rest_gain=((exit_price - price) if long else (price - exit_price)) * qty)
+    left = ([x for x in b if x[0] < price - EPS] if long else [x for x in a if x[0] > price + EPS])
+    px = walk(left, qty)
+    if px is not None:
+        out["back"] = ((px - price) if long else (price - px)) * qty
+    if pair_bids is not None or pair_asks is not None:
+        if long:
+            other = walk(levels_of(pair_asks or {}, False), qty)
+            if other is not None:
+                out["hedge"] = (1.0 - price - other) * qty
+        else:
+            other = walk(levels_of(pair_bids or {}, True), qty)
+            if other is not None:
+                out["hedge"] = (price + other - 1.0) * qty
+    known = [x for x in (out["back"], out["hedge"]) if x is not None]
+    out["flat"] = max(known) if known else None
+    return out
+
+
 class History:
     """Best prices and trades of the last hours, for 'how stable'."""
 
@@ -235,10 +303,22 @@ def rows(live, terms, stake_usd: float, window_min: float, now_ms: int) -> list[
                          stake_usd)
         h = live.hist.metrics(slug, now_ms, window_ms)
         group, name = label(slug)
+        other = pair_of(slug)
+        have_pair = other is not None and other in live.books.bids
         for side, r in m["sides"].items():
             if r["kind"] == "empty":
                 continue
+            f = if_filled(side, r["price"], r["qty"], live.books.bids[slug],
+                          live.books.asks.get(slug) or {}, tick, term,
+                          live.books.bids.get(other) if have_pair else None,
+                          live.books.asks.get(other) if have_pair else None)
             out.append({
+                "exit_price": f["rest_price"], "exit_est_day": round(f["rest_est_day"], 4),
+                "exit_gain": None if f["rest_gain"] is None else round(f["rest_gain"], 2),
+                "exit_pays": f["rest_kind"] == "pays",
+                "back": None if f["back"] is None else round(f["back"], 2),
+                "hedge": None if f["hedge"] is None else round(f["hedge"], 2),
+                "flat": None if f["flat"] is None else round(f["flat"], 2),
                 "s": slug, "group": group, "name": name, "side": side, "kind": r["kind"],
                 "price": r["price"], "qty": round(r["qty"], 2), "cost": round(r["cost"], 2),
                 "share": round(r["share"], 5),

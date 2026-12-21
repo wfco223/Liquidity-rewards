@@ -45,6 +45,13 @@ the book stood still (`recorder/spots.py`; the same arithmetic as
   best price changed 4 times or fewer. The history starts when the
   recorder starts.
 - The price step (1¢ or 0.1¢) is read from the prices in the book.
+- "If filled" (owner, 2026-12-20: "where I can be long term so that even
+  if I get filled, I won't be out all that much money"; "Another way of
+  getting out is earning on the other side"): each row shows what an
+  exit order resting on the other side of the same market would earn a
+  day, and what it costs to get out at once (trading back, or trading
+  the other party of a two-outcome event and holding both). All on the
+  books as they stand, before fees.
 - It is an estimate, not a promise: no correction factor, no fill model.
 - `RECORDER_TERMS=0` turns the reads off.
 

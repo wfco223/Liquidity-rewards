@@ -114,10 +114,13 @@
       <button type="button" id="k-pays" class="on" aria-pressed="true">Pays now</button>
       <button type="button" id="k-wall" aria-pressed="false">One side is short</button>
       <button type="button" id="k-stable" class="on" aria-pressed="true">Stable only</button>
+      <button type="button" id="k-out" aria-pressed="false">Low cost to get out</button>
     </div>
     <div class="ctl">
       <select id="rsort" aria-label="Sort order">
         <option value="est_day">Most dollars a day first</option>
+        <option value="both_day">Most dollars a day with the exit order first</option>
+        <option value="flat">Least cost to get out first</option>
         <option value="pct_day">Most % a day first</option>
         <option value="range_c">Most stable first</option>
         <option value="cost">Least money first</option>
@@ -129,6 +132,8 @@
       It is the amount for a day in which the book does not change. The book does change, so the paid amount is different, and in the past it was less.
       A fill can cost more than the reward. The exchange does not pay a day that totals less than $1.00.
       "Stable" means that in the time window the midpoint moved 1¢ or less and a best price changed 4 times or fewer.
+      "If filled" uses the books as they are now. A fill usually comes when the price moves against the order, and then the way out costs more. Fees are not included.
+      "Low cost to get out" shows the rows where the way out at once costs 2% of the order or less.
     </footer>
   </section>
 
@@ -183,7 +188,7 @@
   var POLL_MS = 1000, TRADES_SHOWN = 10, TRADES_MAX = 300;
   var S = { v: null, boot: null, markets: {}, labels: {}, trades: [], group: '', sort: 'name', paused: false,
             showAll: false, open: null, fails: 0, key: '', timer: null, busy: false, lastOk: 0, dirty: true,
-            tab: 'rest', stake: 100, kind: 'pays', stable: true, rsort: 'est_day', spots: null, spotsAt: 0, spotsBusy: false, rAll: false };
+            tab: 'rest', stake: 100, kind: 'pays', stable: true, lowOut: false, rsort: 'est_day', spots: null, spotsAt: 0, spotsBusy: false, rAll: false };
   try { S.key = localStorage.getItem('dash_key') || ''; S.stake = parseFloat(localStorage.getItem('rec_stake')) || 100; } catch (e) {}
 
   function el(tag, cls, text) {
@@ -410,6 +415,7 @@
     });
     $('stakes').replaceChildren(frag);
   }
+  function signed(x) { return (x >= 0 ? 'gain ' : 'lose ') + money(Math.abs(x)); }
   function sideWord(r) { return r.side === 'bid' ? 'Bid' : 'Ask'; }
   function flowWords(r) {
     return shares(r.flow) + (r.side === 'bid' ? ' shares sold into bids' : ' shares bought from asks');
@@ -431,6 +437,13 @@
     l3.appendChild(document.createTextNode(' midpoint moved ' + (Math.round(r.range_c * 10) / 10) + '¢ · ' + flowWords(r)
       + ' · ' + shares(r.ahead) + ' ahead of you'));
     n.appendChild(top); n.appendChild(l3);
+    var l4 = el('div', 'l3'), bits = [];
+    if (r.exit_price != null) {
+      bits.push('exit order at ' + pc(r.exit_price) + (r.exit_pays ? ' earns ' + money(r.exit_est_day) + ' a day' : ' earns nothing now'));
+    }
+    bits.push(r.flat == null ? 'no way out at once in the books' : 'out at once: ' + signed(r.flat));
+    l4.textContent = 'If filled: ' + bits.join(' · ');
+    n.appendChild(l4);
     n.tabIndex = 0; n.setAttribute('role', 'button');
     var open = function () { openBook(r.s, function (box) { mathFor(box, r); }); };
     n.addEventListener('click', open);
@@ -451,6 +464,13 @@
     para(box, '', ['Order: ', [shares(r.qty) + ' shares at ' + pc(r.price)], ' = ' + money(r.cost) + (r.side === 'ask' ? ' of collateral (an ask needs $1 less the price for each share, before any collateral return)' : '') + '. ' + shares(r.ahead) + ' shares are at that price before you.']);
     para(box, '', ['Your part of the side: ', [(Math.round(r.share * 1000) / 10) + '%'], ' → ' + money(r.est_day) + ' a day = ' + (Math.round(r.pct_day * 100) / 100) + '% a day on the money.']);
     para(box, '', ['Last ' + Math.round(Math.min(r.seen_min, 60)) + ' min: the midpoint moved ' + (Math.round(r.range_c * 10) / 10) + '¢, the best ' + side + ' price changed ' + r.moves + (r.moves === 1 ? ' time' : ' times') + ', ' + flowWords(r) + ', ' + r.trades + (r.trades === 1 ? ' trade' : ' trades') + ' in the market.']);
+    var held = r.side === 'bid' ? 'you hold ' + shares(r.qty) + ' shares' : 'you are short ' + shares(r.qty) + ' shares';
+    para(box, '', [['If the order fills'], ', ' + held + '. The largest loss is ' + money(r.cost) + ', if the result goes against you.']);
+    if (r.exit_price != null) para(box, '', ['Way out 1, an exit order: rest the ' + (r.side === 'bid' ? 'ask' : 'bid') + ' at ' + pc(r.exit_price) + '. '
+      + (r.exit_pays ? 'It earns about ' + money(r.exit_est_day) + ' a day while it waits' : 'It earns nothing now, because one side of the market is short')
+      + ', and it needs no new money. If it fills at that price: ' + signed(r.exit_gain) + '.']);
+    para(box, '', ['Way out 2, at once: ' + (r.back == null ? 'the books do not hold enough to trade back' : 'trade back against the orders that remain: ' + signed(r.back))
+      + (r.hedge == null ? '.' : '; or trade the other party in the same event and hold both to the end: ' + signed(r.hedge) + '.')]);
     para(box, 'dimp', ['Each price step away from the best price counts ×' + r.df + '. One step is ' + pc(r.tick) + '. The price step is read from the prices in the book.']);
   }
   function drawSpots() {
@@ -463,20 +483,24 @@
       return;
     }
     var all = d.rows.filter(function (r) { return r.kind === S.kind; });
-    var list = all.filter(function (r) { return !S.stable || r.stable; });
+    all.forEach(function (r) { r.both_day = r.est_day + (r.exit_est_day || 0); });
+    var list = all.filter(function (r) {
+      return (!S.stable || r.stable) && (!S.lowOut || (r.flat != null && r.flat >= -0.02 * r.cost));
+    });
     var key = S.rsort, up = key === 'range_c' || key === 'cost';
-    list.sort(function (a, b) { return (up ? a[key] - b[key] : b[key] - a[key]) || b.est_day - a.est_day; });
+    var val = function (r) { return r[key] == null ? -1e9 : r[key]; };
+    list.sort(function (a, b) { return (up ? val(a) - val(b) : val(b) - val(a)) || b.est_day - a.est_day; });
     var seen = 0;
     d.rows.forEach(function (r) { seen = Math.max(seen, r.seen_min); });
     var lead = $('rlead');
     lead.replaceChildren();
     var words = S.kind === 'pays'
-      ? [[list.length + ' market sides'], ' pay now' + (S.stable ? ' and were stable' : '') + '. Each estimate is for one ', [money(d.stake) + ' order'], ' that joins the best price.']
+      ? [[list.length + ' market sides'], ' pay now' + (S.stable ? ' and were stable' : '') + (S.lowOut ? ', with a low cost to get out' : '') + '. Each estimate is for one ', [money(d.stake) + ' order'], ' that joins the best price.']
       : [[list.length + ' market sides'], ' are short of the Target Size' + (S.stable ? ' and were stable' : '') + '. An order that fills the side makes the market pay. The order size is the larger of ' + money(d.stake) + ' and the shortfall.'];
     words.forEach(function (x) { lead.appendChild(typeof x === 'string' ? document.createTextNode(x) : el('b', '', x[0])); });
     var extra = [];
     if (seen < 59) extra.push('Price history so far: ' + Math.round(seen) + ' min.');
-    if (S.stable && all.length > list.length) extra.push((all.length - list.length) + ' more are not stable.');
+    if ((S.stable || S.lowOut) && all.length > list.length) extra.push((all.length - list.length) + ' more do not fit the buttons.');
     if (t.event_n_from === 'the watch list') extra.push('The count of markets in each event is from the watch list only.');
     if (t.error) extra.push(t.error);
     if (extra.length) lead.appendChild(document.createTextNode(' ' + extra.join(' ')));
@@ -585,6 +609,7 @@
   $('k-pays').addEventListener('click', function () { S.kind = 'pays'; press('k-pays', true); press('k-wall', false); drawSpots(); });
   $('k-wall').addEventListener('click', function () { S.kind = 'wall'; press('k-pays', false); press('k-wall', true); drawSpots(); });
   $('k-stable').addEventListener('click', function () { S.stable = !S.stable; press('k-stable', S.stable); drawSpots(); });
+  $('k-out').addEventListener('click', function () { S.lowOut = !S.lowOut; press('k-out', S.lowOut); drawSpots(); });
   $('rsort').addEventListener('change', function () { S.rsort = $('rsort').value; drawSpots(); });
   drawStakes();
   $('bclose').addEventListener('click', closeBook);
