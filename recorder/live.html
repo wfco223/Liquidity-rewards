@@ -418,6 +418,9 @@
 
   // ---- where to rest -----------------------------------------------------
   function money(x) { return '$' + (x >= 100 ? Math.round(x).toLocaleString('en-US') : x.toFixed(2)); }
+  // the owner's own measurements are small: shown to n decimal places (owner, 2026-12-21:
+  // "Make the measurements out to several decimal points")
+  function fine(x, n) { return '$' + (x >= 100 ? Math.round(x).toLocaleString('en-US') : x.toFixed(n)); }
   function shares(x) { return x >= 1000 ? Math.round(x).toLocaleString('en-US') : String(Math.round(x * 10) / 10); }
   function pc(x) { return (Math.round(x * 1000) / 10) + '¢'; }
   function getSpots() {
@@ -584,7 +587,7 @@
     if (!d.read_at_ms) {
       lead.textContent = d.error || 'Waiting for the first read of your orders.';
     } else {
-      [[n + (n === 1 ? ' order rests' : ' orders rest')], ' now. Rate now for all: ', [money(d.est_day) + ' a day'],
+      [[n + (n === 1 ? ' order rests' : ' orders rest')], ' now. Rate now for all: ', [fine(d.est_day, 4) + ' a day'],
        '. Last read at ' + clock(d.read_at_ms) + '.' + (d.error ? ' ' + d.error : '')].forEach(function (x) {
         lead.appendChild(typeof x === 'string' ? document.createTextNode(x) : el('b', '', x[0]));
       });
@@ -594,7 +597,7 @@
       var c = el('div', 'spot'), top = el('div', 'top'), nm = el('b', '', r.name + ' ');
       nm.appendChild(el('small', '', r.group));
       top.appendChild(nm);
-      top.appendChild(el('span', 'money', money(r.est_day) + ' a day'));
+      top.appendChild(el('span', 'money', fine(r.est_day, 4) + ' a day'));
       top.appendChild(el('span', 'what', (r.side === 'bid' ? 'Bid ' : 'Ask ') + (r.price > 0 ? pc(r.price) : 'price not read') + ' · ' + shares(r.qty) + ' shares · ' + (Math.round(r.share * 1000) / 10) + '% of the side'));
       top.appendChild(el('span', 'pct', 'now'));
       c.appendChild(top);
@@ -602,15 +605,15 @@
       l3.appendChild(el('span', 'tag ' + (r.pays ? 'ok' : 'warn'), r.pays ? 'Earns' : r.price > 0 ? 'Earns nothing' : 'Not scored'));
       l3.appendChild(document.createTextNode(' ' + (r.pays ? '' : r.why + ' · ') + 'seen for ' + dur((d.now_ms - r.first_ms) / 1000)));
       c.appendChild(l3);
-      c.appendChild(el('div', 'l3', 'Measured: ' + money(r.earned) + ' in ' + dur(r.life_s)
-        + (r.avg_day == null ? '' : ' = ' + money(r.avg_day) + ' a day on average') + ' · earned in ' + (r.life_s ? Math.round(100 * r.paid_s / r.life_s) : 0) + '% of the time'));
+      c.appendChild(el('div', 'l3', 'Measured: ' + fine(r.earned, 6) + ' in ' + dur(r.life_s)
+        + (r.avg_day == null ? '' : ' = ' + fine(r.avg_day, 4) + ' a day on average') + ' · earned in ' + (r.life_s ? Math.round(100 * r.paid_s / r.life_s) : 0) + '% of the time'));
       var pr = r.pred || {}, pb = [];
-      if (pr['1h'] != null) pb.push(money(pr['1h']) + ' from the hour before');
-      if (pr['6h'] != null) pb.push(money(pr['6h']) + ' from the ' + (pr['6h_min'] >= 330 ? '6 hours' : Math.round(pr['6h_min']) + ' min') + ' before');
+      if (pr['1h'] != null) pb.push(fine(pr['1h'], 4) + ' from the hour before');
+      if (pr['6h'] != null) pb.push(fine(pr['6h'], 4) + ' from the ' + (pr['6h_min'] >= 330 ? '6 hours' : Math.round(pr['6h_min']) + ' min') + ' before');
       c.appendChild(el('div', 'l3', 'Predicted a day: ' + (pb.length ? pb.join(' · ') : 'none')
         + (r.found ? ' (the order was there before the server started, so there is no "before")' : '')));
       if (r.exit_price != null) {
-        c.appendChild(el('div', 'l3', 'If filled: exit order at ' + pc(r.exit_price) + (r.exit_pays ? ' earns ' + money(r.exit_est_day) + ' a day' : ' earns nothing now')
+        c.appendChild(el('div', 'l3', 'If filled: exit order at ' + pc(r.exit_price) + (r.exit_pays ? ' earns ' + fine(r.exit_est_day, 4) + ' a day' : ' earns nothing now')
           + ' · ' + (r.flat == null ? 'no way out at once in the books' : 'out at once: ' + signed(r.flat))));
       }
       c.addEventListener('click', function () { openBook(r.s); });
@@ -628,7 +631,7 @@
       var row = el('div', 'spot'), top = el('div', 'top');
       top.appendChild(el('b', '', k[1]));
       top.appendChild(el('span', 'money', c.ratio == null ? '—' : Math.round(c.ratio * 100) + '%'));
-      top.appendChild(el('span', 'what', 'predicted ' + money(c.pred) + ' · measured ' + money(c.meas) + ' · ' + c.n + (c.n === 1 ? ' order' : ' orders')));
+      top.appendChild(el('span', 'what', 'predicted ' + fine(c.pred, 4) + ' · measured ' + fine(c.meas, 4) + ' · ' + c.n + (c.n === 1 ? ' order' : ' orders')));
       top.appendChild(el('span', 'pct', 'measured ÷ predicted'));
       row.appendChild(top);
       frag.appendChild(row);
@@ -640,17 +643,17 @@
     d.days.forEach(function (day) {
       var row = el('div', 'spot'), top = el('div', 'top');
       top.appendChild(el('b', '', day.day + (day.open ? ' (not complete)' : '')));
-      top.appendChild(el('span', 'money', day.paid == null ? 'not posted' : 'paid ' + money(day.paid)));
-      top.appendChild(el('span', 'what', 'measured ' + money(day.est) + ' in ' + day.hours + ' of 24 hours'));
+      top.appendChild(el('span', 'money', day.paid == null ? 'not posted' : 'paid ' + fine(day.paid, 4)));
+      top.appendChild(el('span', 'what', 'measured ' + fine(day.est, 6) + ' in ' + day.hours + ' of 24 hours'));
       top.appendChild(el('span', 'pct', day.ratio == null ? '' : 'paid ÷ measured: ' + Math.round(day.ratio * 100) + '%'));
       row.appendChild(top);
       var posted = day.markets.filter(function (m) { return m.paid != null; }).length;
       if (day.markets.length) row.appendChild(el('div', 'l3', posted + ' of ' + day.markets.length + ' markets posted'
-        + (day.paid != null && day.est_posted != null ? ' · measured for the posted markets ' + money(day.est_posted) : '')));
+        + (day.paid != null && day.est_posted != null ? ' · measured for the posted markets ' + fine(day.est_posted, 6) : '')));
       var box = el('div', 'l3');
       box.hidden = true;
       day.markets.forEach(function (m) {
-        box.appendChild(el('div', '', lab(m.s)[1] + ' (' + lab(m.s)[0] + '): measured ' + money(m.est) + ' · ' + (m.paid == null ? 'not posted' : 'paid ' + money(m.paid))));
+        box.appendChild(el('div', '', lab(m.s)[1] + ' (' + lab(m.s)[0] + '): measured ' + fine(m.est, 6) + ' · ' + (m.paid == null ? 'not posted' : 'paid ' + fine(m.paid, 4))));
       });
       row.appendChild(box);
       row.addEventListener('click', function () { box.hidden = !box.hidden; });

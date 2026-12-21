@@ -240,7 +240,7 @@ class Mine:
         self.events.append({"ms": ms, "kind": kind, "id": rec["id"], "s": rec["s"],
                             "side": rec["side"], "price": rec["price"], "qty": rec["qty"],
                             "est_day": round(rec.get("est_day") or 0.0, 4),
-                            "earned": round(rec.get("earned") or 0.0, 4), "was": was})
+                            "earned": round(rec.get("earned") or 0.0, 6), "was": was})
 
     # -- the measurement -----------------------------------------------------
     # MEASURED (after the fact): each order's estimate on the book as it
@@ -387,16 +387,16 @@ class Mine:
             slugs = set(est.get(day, {})) | {k.split("|", 1)[1] for k in self.paid if k.startswith(day + "|")}
             for slug in slugs:
                 p = self.paid.get(f"{day}|{slug}")
-                markets.append({"s": slug, "est": round(est.get(day, {}).get(slug, 0.0), 4),
+                markets.append({"s": slug, "est": round(est.get(day, {}).get(slug, 0.0), 6),
                                 "paid": None if p is None else round(p["usd"], 4),
                                 "status": "" if p is None else p["status"]})
             markets.sort(key=lambda m: -(m["est"] + (m["paid"] or 0.0)))
             posted = [m for m in markets if m["paid"] is not None]
             est_posted = sum(m["est"] for m in posted)
-            out.append({"day": day, "est": round(sum(m["est"] for m in markets), 4),
+            out.append({"day": day, "est": round(sum(m["est"] for m in markets), 6),
                         "hours": round(cov.get(day, 0.0) / 3600.0, 2),
                         "paid": round(sum(m["paid"] for m in posted), 4) if posted else None,
-                        "est_posted": round(est_posted, 4),
+                        "est_posted": round(est_posted, 6),
                         "ratio": (round(sum(m["paid"] for m in posted) / est_posted, 3)
                                   if posted and est_posted > 0 else None),
                         "open": day == utc_day(now), "markets": markets[:60]})
@@ -414,7 +414,7 @@ class Mine:
                    "group": group, "name": name, "share": round(rec["share"], 5),
                    "est_day": round(rec["est_day"], 4),
                    "est_at_place": None if rec["est_at_place"] is None else round(rec["est_at_place"], 4),
-                   "earned": round(rec["earned"], 4), "paid_s": round(rec["paid_s"]),
+                   "earned": round(rec["earned"], 6), "paid_s": round(rec["paid_s"]),
                    "life_s": round(rec.get("life_s") or 0.0), "pred": rec.get("pred") or {},
                    "found": bool(rec.get("found")),
                    "avg_day": (round(rec["earned"] / rec["life_s"] * 86400.0, 4)
