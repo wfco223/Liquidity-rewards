@@ -402,13 +402,16 @@ class Page(unittest.IsolatedAsyncioTestCase):
                     await asyncio.sleep(2.0)
                     code, _h, body = await get(free, "/live/mine.json", {"X-Dash-Key": "pw"})
                     none = (await get(free, "/live/mine.json"))[0]
+                    wcode, _h, wbody = await get(free, "/widget.json")
                     runner.stop.set()
                     await asyncio.wait_for(task, timeout=20)
                     # without a page key the account is not read at all
                     before = len(hits)
-                    runner2 = main.Runner(env={k: v for k, v in env.items() if k != "DASH_PASSWORD"})
+                    runner2 = main.Runner(env={**{k: v for k, v in env.items() if k != "DASH_PASSWORD"},
+                                               "RECORDER_WIDGET": "0"})
                     task2 = asyncio.create_task(runner2.run())
                     await asyncio.sleep(1.2)
+                    wcode2 = (await get(free, "/widget.json"))[0]
                     runner2.stop.set()
                     await asyncio.wait_for(task2, timeout=20)
         finally:
@@ -420,6 +423,10 @@ class Page(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(d["orders"][0]["why"], "the reward terms are not read yet")
         self.assertTrue(all(h[0] == "GET" and h[2] for h in hits))               # signed GETs only
         self.assertEqual({h[1] for h in hits}, {"/v1/orders/open", "/v1/incentives/earnings"})
+        w = json.loads(wbody)
+        self.assertEqual((wcode, wcode2), (200, 404))                              # no key; and the off switch
+        self.assertEqual((w["mine"]["n_orders"], w["mine"]["orders"][0]["qty"]), (1, 25.0))
+        self.assertNotIn(b"o-1", wbody)                                            # no order id
         self.assertIsNone(runner2.mine)
         self.assertEqual(len(hits), before)
         self.assertTrue(os.path.exists(os.path.join(tmp, "state", "mine.json")))  # saved at the stop

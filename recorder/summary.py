@@ -1,0 +1,93 @@
+"""The key-free summary for the phone widget.
+
+READ-ONLY arithmetic on what the recorder already holds; it reads
+nothing itself.
+
+Owner, 2026-12-21: asked for a Home Screen widget showing "the measured
+earnings and any markets that I'm not in that could be profitable". A
+widget cannot hold the page key, so this one answer is served WITHOUT
+it. Told that anyone with the app's address could then read it, and
+offered a summary with no order details, he answered: "I'd be more
+comfortable with much more being shown." So it carries his resting
+orders (market, side, price, size, what each earns) and the measured and
+paid dollars per day. It never carries an order id, a key, a balance or
+a position. RECORDER_WIDGET=0 turns it off.
+
+"Not in" means no resting order of his in that market: the recorder does
+not read positions, so a market he holds shares in with no order resting
+can be listed.
+"""
+
+from __future__ import annotations
+
+STAKE = 100.0
+SPOTS = 8
+ORDERS = 12
+DAYS = 7
+OUT_FRAC = 0.02           # getting out at once costs 2% of the order or less
+
+
+def spots_not_in(rows: list[dict], mine_markets: set[str]) -> list[dict]:
+    """The best sides he has no order in: paying now, stable, cheap to
+    get out of, ranked by the time-weighted rate (six hours, else what
+    history there is, else the book now)."""
+    out = []
+    for r in rows:
+        if r["kind"] != "pays" or not r["stable"] or r["s"] in mine_markets:
+            continue
+        if r.get("flat") is None or r["flat"] < -OUT_FRAC * r["cost"]:
+            continue
+        has = r.get("avg_6h") is not None
+        rate = r["avg_6h"] if has else r["est_day"]
+        if rate <= 0:
+            continue
+        out.append({"name": r["name"], "group": r["group"], "side": r["side"],
+                    "price": r["price"], "qty": r["qty"], "cost": r["cost"],
+                    "rate": round(rate, 4), "now": r["est_day"],
+                    "lo": r["lo_6h"] if has else r["est_day"],
+                    "hi": r["hi_6h"] if has else r["est_day"],
+                    "on": r["on_6h"] if has else 1.0,
+                    "hist_min": r["min_6h"] if has else 0.0,
+                    "exit_est_day": r.get("exit_est_day") or 0.0, "flat": r["flat"]})
+    out.sort(key=lambda x: -x["rate"])
+    return out
+
+
+def build(status: dict, rows: list[dict], mine_view: dict | None, mine_markets: set[str],
+          now_ms: int, terms_ok: bool) -> dict:
+    markets = status.get("markets") or {}
+    age = status.get("last_frame_age_s")
+    conns = [c for c in (status.get("connections") or {}).values()
+             if c.get("state") not in ("idle", "off")]
+    live = bool(conns) and all(c.get("state") == "live" for c in conns) and age is not None and age < 60
+    best = spots_not_in(rows, mine_markets)
+    out = {"now_ms": now_ms,
+           "recorder": {"live": live, "heard": markets.get("heard", 0),
+                        "listed": markets.get("listed", 0), "last_frame_age_s": age},
+           "spots": {"stake": STAKE, "terms": bool(terms_ok), "count": len(best),
+                     "rows": best[:SPOTS]},
+           "mine": None}
+    if mine_view is not None:
+        days = mine_view.get("days") or []
+        today = next((d for d in days if d.get("open")), None)
+        closed = [d for d in days if not d.get("open")]
+        slim = lambda d: {k: d.get(k) for k in ("day", "est", "hours", "paid", "est_posted",  # noqa: E731
+                                                "ratio", "open")}
+        out["mine"] = {
+            "read_at_ms": mine_view.get("read_at_ms") or 0, "error": mine_view.get("error") or "",
+            "n_orders": len(mine_view.get("orders") or []),
+            "rate_now": mine_view.get("est_day") or 0.0,
+            "earning": sum(1 for o in mine_view.get("orders") or [] if o.get("pays")),
+            "today": None if today is None else slim(today),
+            "yesterday": slim(closed[0]) if closed else None,
+            "days": [slim(d) for d in days[:DAYS]],
+            "calibration": mine_view.get("calibration") or {},
+            "orders": [{"name": o["name"], "group": o["group"], "side": o["side"],
+                        "price": o["price"], "qty": o["qty"], "est_day": o["est_day"],
+                        "avg_day": o.get("avg_day"), "earned": o.get("earned") or 0.0,
+                        "life_s": o.get("life_s") or 0, "pays": bool(o.get("pays")),
+                        "why": o.get("why") or "",
+                        "pred_1h": (o.get("pred") or {}).get("1h"),
+                        "pred_6h": (o.get("pred") or {}).get("6h")}
+                       for o in (mine_view.get("orders") or [])[:ORDERS]]}
+    return out
