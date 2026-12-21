@@ -17,11 +17,15 @@ What it keeps:
   * each resting order, from the read that first shows it to the read
     that no longer does (the open list does not say whether an order
     that left was filled or cancelled);
-  * the estimate: every MINE_EVERY_S the reward arithmetic
-    (recorder/spots.py) on the live book for each order, added up per
-    market per hour. Nothing is added across a gap of more than five
-    minutes (the owner's 2026-09-11 rule: an estimate is not billed
-    across time the orders were not verified);
+  * PREDICTED, once, when an order is first seen: the book at that
+    moment, and the time-weighted average of what that order would have
+    earned over the hour and the six hours before it (recorder/spots.py,
+    Past) — so the ways of predicting can be graded;
+  * MEASURED, as it rests: the reward arithmetic on the book as it
+    really stood, added up from one book change to the next, per market
+    per hour. Nothing is added across a gap of more than five minutes or
+    while the feed is down (the owner's 2026-09-11 rule: an estimate is
+    not billed across time the orders were not verified);
   * the exchange's own payout rows, per market per day, beside the
     estimate for the same market and day.
 
@@ -39,7 +43,7 @@ import json
 import os
 import time
 
-from .spots import if_filled, own_estimates, pair_of
+from .spots import WINDOWS, if_filled, own_estimates, pair_of
 
 TRADE_API = "https://api.polymarket.us"
 ORDERS_PATH = "/v1/orders/open"
@@ -56,6 +60,8 @@ MINE_EVERY_S = 20.0
 EARNINGS_EVERY_S = 1800.0
 GAP_MAX_S = 300.0
 EVENTS_KEEP = 300
+DONE_KEEP = 300
+CALIB_MIN_S = 600.0
 DAYS_KEEP = 21
 
 
@@ -146,11 +152,14 @@ def utc_day(ts: float) -> str:
 
 
 class Mine:
-    def __init__(self, live, terms, path: str | None = None):
-        self.live, self.terms, self.path = live, terms, path
+    def __init__(self, live, terms, path: str | None = None, past=None):
+        self.live, self.terms, self.path, self.past = live, terms, path, past
         self.orders: dict[str, dict] = {}
+        self.by_market: dict[str, list[dict]] = {}
+        self.mark: dict[str, float] = {}        # slug -> the time its orders were last added up to
+        self.done: collections.deque = collections.deque(maxlen=DONE_KEEP)
         self.events: collections.deque = collections.deque(maxlen=EVENTS_KEEP)
-        self.hours: dict[str, float] = {}       # "slug|hour start (s)" -> estimated dollars
+        self.hours: dict[str, float] = {}       # "slug|hour start (s)" -> measured dollars
         self.covered: dict[str, float] = {}     # "hour start (s)" -> seconds measured
         self.paid: dict[str, dict] = {}         # "date|slug" -> {"usd", "status"}
         self.read_at = 0.0
@@ -158,28 +167,53 @@ class Mine:
         self.paid_at = 0.0
         self.saved_at = 0.0
         self.first = True
+        self.ok = False                         # orders verified lately and the feed fresh
         self.error = ""
         self._load()
+        self._index()
+
+    def _index(self) -> None:
+        self.by_market = {}
+        for rec in self.orders.values():
+            self.by_market.setdefault(rec["s"], []).append(rec)
 
     # -- the open list -------------------------------------------------------
     def take_orders(self, rows: list[dict], now: float) -> None:
+        for slug in list(self.by_market):       # what rested until now is added up first
+            self._accrue(slug, now)
         seen = {r["id"] for r in rows}
         ms = int(now * 1000)
+        touched = set()
         for r in rows:
             rec = self.orders.get(r["id"])
             if rec is None:
-                rec = self.orders[r["id"]] = {**r, "first_ms": ms, "est_at_place": None,
+                rec = self.orders[r["id"]] = {**r, "first_ms": ms, "est_at_place": None, "pred": {},
                                               "est_day": 0.0, "share": 0.0, "pays": False,
-                                              "why": "", "earned": 0.0, "paid_s": 0.0}
+                                              "why": "", "earned": 0.0, "paid_s": 0.0, "life_s": 0.0}
                 self._event(ms, "found" if self.first else "placed", rec)
+                rec["found"] = self.first
+                touched.add(r["s"])
             elif abs(rec["price"] - r["price"]) > 1e-9 or abs(rec["qty"] - r["qty"]) > 1e-9:
                 was = f"{rec['qty']:g} at {rec['price']:g}"
                 rec.update(price=r["price"], qty=r["qty"])
                 self._event(ms, "changed", rec, was)
+                touched.add(r["s"])
         for oid in [k for k in self.orders if k not in seen]:
-            self._event(ms, "left", self.orders.pop(oid))
+            rec = self.orders.pop(oid)
+            self._event(ms, "left", rec)
+            self.done.append({k: rec.get(k) for k in ("id", "s", "side", "price", "qty", "first_ms",
+                                                      "earned", "life_s", "pred", "found")}
+                             | {"left_ms": ms})
+            touched.add(rec["s"])
         self.first = False
         self.read_at = now
+        self._index()
+        for slug in touched:
+            self.mark.setdefault(slug, now)
+            if slug in self.by_market:
+                self._reprice(slug, now)
+            else:
+                self.mark.pop(slug, None)
 
     def _event(self, ms: int, kind: str, rec: dict, was: str = "") -> None:
         self.events.append({"ms": ms, "kind": kind, "id": rec["id"], "s": rec["s"],
@@ -187,45 +221,112 @@ class Mine:
                             "est_day": round(rec.get("est_day") or 0.0, 4),
                             "earned": round(rec.get("earned") or 0.0, 4), "was": was})
 
-    # -- the estimate --------------------------------------------------------
-    def sample(self, now: float) -> None:
-        """Estimate every order on the live book and add the time since
-        the last sample to its market's hour."""
-        dt = now - self.sample_at if self.sample_at else 0.0
-        if dt > GAP_MAX_S or dt < 0:
-            dt = 0.0
-        self.sample_at = now
-        by_market: dict[str, list[dict]] = {}
-        for rec in self.orders.values():
-            by_market.setdefault(rec["s"], []).append(rec)
+    # -- the measurement -----------------------------------------------------
+    # MEASURED (after the fact): each order's estimate on the book as it
+    # really stood, added up from one book change to the next — not from
+    # samples. The exchange scores a second at a time; this is finer.
+    def _accrue(self, slug: str, now: float) -> None:
+        """Add the time since this market's last mark at the rates that
+        held over it (the rates are re-read AFTER this, on the change)."""
+        last = self.mark.get(slug)
+        if last is not None and now <= last:
+            return
+        self.mark[slug] = now
+        if last is None or now - last > GAP_MAX_S or not self.ok:
+            return
+        dt = now - last
         hour = str(int(now // 3600 * 3600))
-        if dt:
+        for rec in self.by_market.get(slug, ()):
+            rec["life_s"] = rec.get("life_s", 0.0) + dt
+            if rec["est_day"] > 0:
+                usd = rec["est_day"] * dt / 86400.0
+                rec["earned"] += usd
+                rec["paid_s"] += dt
+                key = f"{slug}|{hour}"
+                self.hours[key] = self.hours.get(key, 0.0) + usd
+
+    def _reprice(self, slug: str, now: float) -> None:
+        recs = self.by_market.get(slug) or []
+        term = self.terms.by_slug.get(slug)
+        if term is None or slug not in self.live.books.bids:
+            why = ("no reward program on this market" if term is None and self.terms.read_at
+                   else "the reward terms are not read yet" if term is None
+                   else "the recorder does not watch this market")
+            for rec in recs:
+                rec.update(est_day=0.0, share=0.0, pays=False, why=why)
+            return
+        tick = self.live.tick.get(slug, 0.01)
+        got = own_estimates(self.live.books.bids[slug], self.live.books.asks.get(slug) or {},
+                            tick, term, recs)
+        for rec, g in zip(recs, got):
+            rec.update(est_day=g["est_day"], share=g["share"], pays=g["pays"], why=g["why"])
+            if rec["est_at_place"] is None:
+                self._predict(rec, g["est_day"], tick, term)
+
+    def _predict(self, rec: dict, est_now: float, tick: float, term: dict) -> None:
+        """PREDICTED (before the fact), written once, at the first sight
+        of the order: the book at that moment, and the time-weighted
+        average of what this order — its price, its size — would have
+        earned over the hour and the six hours BEFORE it was placed. An
+        order that was already resting when the server started has no
+        "before" on record and gets the book at first sight only."""
+        rec["est_at_place"] = est_now
+        rec["pred"] = {"now": round(est_now, 4)}
+        for e in reversed(self.events):
+            if e["id"] == rec["id"] and e["kind"] in ("placed", "found"):
+                e["est_day"] = round(est_now, 4)
+                break
+        if self.past is None or rec.get("found"):
+            return
+        before = rec["first_ms"] / 1000.0 - MINE_EVERY_S - 1.0      # readings the order cannot be in
+        for name, window_s in WINDOWS:
+            v = self.past.order(rec["s"], rec["side"], rec["price"], rec["qty"], tick, term,
+                                before, window_s)
+            if v is not None:
+                rec["pred"][name] = round(v["avg"], 4)
+                rec["pred"][name + "_min"] = v["min"]
+
+    def on_book(self, slug: str, now: float) -> None:
+        """A book we have an order in changed: add up to now at the old
+        rates, then read the new ones."""
+        if slug in self.by_market:
+            self._accrue(slug, now)
+            self._reprice(slug, now)
+
+    def sample(self, now: float, fresh: bool = True) -> None:
+        """The regular pass: decides whether the meter may run (the open
+        list read in the last five minutes and the feed fresh — the
+        owner's 2026-09-11 rule: nothing is billed on orders not verified),
+        and adds up every market to now."""
+        ok_now = bool(fresh) and now - self.read_at <= GAP_MAX_S
+        first = not self.sample_at
+        dt = now - self.sample_at if self.sample_at else 0.0
+        self.sample_at = now
+        # the time up to this pass counts only if the meter ran before it
+        # AND still may: a stale stretch is not billed on its last pass
+        self.ok = ok_now and (self.ok or first)
+        if self.ok and 0 < dt <= GAP_MAX_S:
+            hour = str(int(now // 3600 * 3600))
             self.covered[hour] = self.covered.get(hour, 0.0) + dt
-        for slug, recs in by_market.items():
-            term = self.terms.by_slug.get(slug)
-            if term is None or slug not in self.live.books.bids:
-                why = ("no reward program on this market" if term is None and self.terms.read_at
-                       else "the reward terms are not read yet" if term is None
-                       else "the recorder does not watch this market")
-                for rec in recs:
-                    rec.update(est_day=0.0, share=0.0, pays=False, why=why)
-                continue
-            got = own_estimates(self.live.books.bids[slug], self.live.books.asks.get(slug) or {},
-                                self.live.tick.get(slug, 0.01), term, recs)
-            for rec, g in zip(recs, got):
-                rec.update(est_day=g["est_day"], share=g["share"], pays=g["pays"], why=g["why"])
-                if rec["est_at_place"] is None:
-                    rec["est_at_place"] = g["est_day"]
-                    for e in reversed(self.events):
-                        if e["id"] == rec["id"] and e["kind"] in ("placed", "found"):
-                            e["est_day"] = round(g["est_day"], 4)
-                            break
-                if dt and g["est_day"] > 0:
-                    usd = g["est_day"] * dt / 86400.0
-                    rec["earned"] += usd
-                    rec["paid_s"] += dt
-                    key = f"{slug}|{hour}"
-                    self.hours[key] = self.hours.get(key, 0.0) + usd
+        for slug in list(self.by_market):
+            self._accrue(slug, now)
+            self._reprice(slug, now)
+        self.ok = ok_now
+
+    def calibration(self) -> dict:
+        """Each way of predicting, held against what was measured, over
+        the orders that rested ten minutes or more: the dollars it
+        predicted for the time they rested, and the dollars measured."""
+        out = {}
+        pool = [r for r in list(self.orders.values()) + list(self.done)
+                if (r.get("life_s") or 0.0) >= CALIB_MIN_S]
+        for name in ("now", "1h", "6h"):
+            rows = [r for r in pool if (r.get("pred") or {}).get(name) is not None]
+            pred = sum(r["pred"][name] * r["life_s"] / 86400.0 for r in rows)
+            meas = sum(r.get("earned") or 0.0 for r in rows)
+            out[name] = {"n": len(rows), "pred": round(pred, 4), "meas": round(meas, 4),
+                         "ratio": round(meas / pred, 3) if pred > 0 else None}
+        return out
 
     # -- the exchange's payouts ----------------------------------------------
     def take_earnings(self, rows: list[dict], now: float) -> None:
@@ -286,7 +387,11 @@ class Mine:
                    "group": group, "name": name, "share": round(rec["share"], 5),
                    "est_day": round(rec["est_day"], 4),
                    "est_at_place": None if rec["est_at_place"] is None else round(rec["est_at_place"], 4),
-                   "earned": round(rec["earned"], 4), "paid_s": round(rec["paid_s"])}
+                   "earned": round(rec["earned"], 4), "paid_s": round(rec["paid_s"]),
+                   "life_s": round(rec.get("life_s") or 0.0), "pred": rec.get("pred") or {},
+                   "found": bool(rec.get("found")),
+                   "avg_day": (round(rec["earned"] / rec["life_s"] * 86400.0, 4)
+                               if (rec.get("life_s") or 0.0) >= 60 else None)}
             term = self.terms.by_slug.get(slug)
             if term is not None and slug in self.live.books.bids:
                 other = pair_of(slug)
@@ -303,7 +408,8 @@ class Mine:
         return {"now_ms": int(now * 1000), "read_at_ms": int(self.read_at * 1000),
                 "paid_at_ms": int(self.paid_at * 1000), "error": self.error,
                 "orders": orders, "est_day": round(sum(r["est_day"] for r in orders), 4),
-                "events": list(self.events)[::-1][:100], "days": self.days(now)}
+                "events": list(self.events)[::-1][:100], "days": self.days(now),
+                "calibration": self.calibration()}
 
     # -- the file on the container's disk -------------------------------------
     def _load(self) -> None:
@@ -319,6 +425,7 @@ class Mine:
         self.paid = dict(j.get("paid") or {})
         self.orders = dict(j.get("orders") or {})
         self.events.extend(j.get("events") or [])
+        self.done.extend(j.get("done") or [])
         self.first = not self.orders
 
     def save(self, now: float) -> None:
@@ -332,7 +439,8 @@ class Mine:
             tmp = self.path + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump({"hours": self.hours, "covered": self.covered, "paid": self.paid,
-                           "orders": self.orders, "events": list(self.events)}, f)
+                           "orders": self.orders, "events": list(self.events),
+                           "done": list(self.done)}, f)
             os.replace(tmp, self.path)
             self.saved_at = now
         except OSError as e:

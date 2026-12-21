@@ -109,6 +109,7 @@ class Live:
         # for "where to rest" (recorder/spots.py): the best prices and
         # trades of the last hours, and each market's price step
         self.hist = History()
+        self.on_book = None       # called (slug, seconds) after a book changed (recorder/mine.py)
         self.tick: dict[str, float] = {}
         self._rate: collections.deque = collections.deque()     # [second, changes]
 
@@ -153,6 +154,8 @@ class Live:
                 self.tick[slug] = 0.001 if fine else self.tick.get(slug, 0.01)
             now_best = self.books.best(slug)
             self.hist.see_touch(slug, ms, now_best[0][0], now_best[1][0])
+            if self.on_book is not None:
+                self.on_book(slug, ms / 1000.0)
             if t == "d":
                 row["changes"] += 1
                 self.changes += 1

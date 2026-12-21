@@ -184,6 +184,75 @@ class IfFilled(unittest.TestCase):
         self.assertNotEqual(f["rest_kind"], "pays")
 
 
+class ThePast(unittest.TestCase):
+    SLUG = "pvwc-usp-oh-2028-11-07-rep"
+    TERM = {"pid": "politics_10", "pool": 10.0, "target": 500.0, "df": 0.5, "max_spread": 0.055,
+            "event_n": 2, "side_pool": 2.5}
+
+    def world(self):
+        lv = live.Live("b")
+        lv.apply(lines_for([book_frame(self.SLUG, [("0.653", "96"), ("0.652", "400"), ("0.640", "1000")],
+                                       [("0.654", "50"), ("0.655", "700"), ("0.700", "900")])]))
+        tm = terms.Terms(get=lambda params: {"programs": []})
+        tm.by_slug[self.SLUG] = dict(self.TERM)
+        return lv, tm
+
+    def test_the_average_the_range_and_the_time_it_earned(self):
+        lv, tm = self.world()
+        past = spots.Past()
+        now_est = spots.market_spots(lv.books.bids[self.SLUG], lv.books.asks[self.SLUG], 0.001,
+                                     self.TERM, 100)["sides"]["bid"]["est_day"]
+        for i in range(30):
+            past.sample(lv, tm, 1000.0 + 60 * i)
+        lv.books.asks[self.SLUG] = {"0.654": "50"}                 # the ask side goes short: nobody is paid
+        for i in range(30, 40):
+            past.sample(lv, tm, 1000.0 + 60 * i)
+        now = 1000.0 + 60 * 39
+        v = past.view(self.SLUG, "bid", 100.0, 3600.0, now)
+        self.assertAlmostEqual(v["avg"], now_est * 30 / 40, places=4)
+        self.assertAlmostEqual(v["hi"], now_est, places=4)
+        self.assertEqual((v["lo"], v["on"], v["min"]), (0.0, 0.75, 40.0))
+        short = past.view(self.SLUG, "bid", 100.0, 300.0, now)     # the last 5 minutes only
+        self.assertEqual((short["avg"], short["on"]), (0.0, 0.0))
+        self.assertIsNone(past.view(self.SLUG, "bid", 123.0, 3600.0, now))     # not one of the page's sizes
+        rows = spots.rows(lv, tm, 100.0, 60, int(now * 1000), past)
+        bid = [r for r in rows if r["side"] == "bid"][0]
+        self.assertAlmostEqual(bid["avg_1h"], v["avg"], places=3)
+        self.assertEqual((bid["lo_1h"], bid["on_1h"], bid["est_day"]), (0.0, 0.75, 0.0))
+        self.assertEqual((bid["name"], bid["group"]), ("Ohio, Republican", "States"))
+
+    def test_it_keeps_six_hours_and_a_book_that_did_not_change_once(self):
+        lv, tm = self.world()
+        past = spots.Past()
+        for i in range(400):
+            past.sample(lv, tm, 60.0 * i)
+        self.assertEqual(len(past.t[self.SLUG]), spots.PAST_KEEP)
+        self.assertEqual(len(past.grid[(self.SLUG, "bid", 100.0)]), spots.PAST_KEEP)
+        self.assertEqual(len(past.snaps[self.SLUG]), 1)
+        del tm.by_slug[self.SLUG]
+        past.sample(lv, tm, 60.0 * 400)
+        self.assertEqual((past.t, past.grid, past.snaps), ({}, {}, {}))
+
+    def test_an_order_at_any_price_and_size_is_priced_on_the_time_before_it(self):
+        lv, tm = self.world()
+        past = spots.Past()
+        for i in range(60):
+            past.sample(lv, tm, 60.0 * i)
+        lv.books.bids[self.SLUG] = {"0.653": "1000"}
+        for i in range(60, 120):
+            past.sample(lv, tm, 60.0 * i)
+        thin = 2.5 * 150 / (246 + 400 * 0.5)
+        thick = 2.5 * 150 / 1150
+        got = past.order(self.SLUG, "bid", 0.653, 150.0, 0.001, self.TERM, 60.0 * 119, 7200.0)
+        self.assertAlmostEqual(got["avg"], (thin * 60 + thick * 59) / 119, places=6)
+        behind = past.order(self.SLUG, "bid", 0.652, 150.0, 0.001, self.TERM, 60.0 * 59, 3600.0)
+        self.assertAlmostEqual(behind["avg"], 2.5 * 150 * 0.5 / (96 + 550 * 0.5), places=6)   # one step back
+        far = past.order(self.SLUG, "bid", 0.50, 150.0, 0.001, self.TERM, 60.0 * 59, 3600.0)
+        self.assertEqual(far["avg"], 0.0)                              # outside the Max Spread
+        self.assertIsNone(past.order(self.SLUG, "bid", 0.653, 150.0, 0.001, self.TERM, 30.0, 3600.0))
+        self.assertIsNone(past.order("no-such", "bid", 0.5, 1.0, 0.01, self.TERM, 100.0, 3600.0))
+
+
 class Stability(unittest.TestCase):
     def test_range_moves_and_taker_flow_in_the_window(self):
         h = spots.History()

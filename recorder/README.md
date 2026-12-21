@@ -52,6 +52,14 @@ the book stood still (`recorder/spots.py`; the same arithmetic as
   day, and what it costs to get out at once (trading back, or trading
   the other party of a two-outcome event and holding both). All on the
   books as they stand, before fees.
+- The number shown is TIME-WEIGHTED (owner, 2026-12-21: "the number that
+  should be showing to me is ... time weighted, this is what things are
+  looking like over some relevant period ... the ups and downs of what you
+  could be earning, and then the average ... daily rate"): one reading a
+  minute of what the order would earn, kept six hours (`spots.Past`); the
+  row shows the average over the last 6 hours (or the last hour, or the
+  book now), the lowest and highest reading, and the part of the time it
+  earned at all. The history starts when the server starts.
 - It is an estimate, not a promise: no correction factor, no fill model.
 - `RECORDER_TERMS=0` turns the reads off.
 
@@ -70,10 +78,20 @@ and a test holds the file to those two.
 - The open list is read every 20 seconds. An order is "placed" at the
   read that first shows it and "left the list" at the read that no longer
   does; the list does not say whether it filled or was cancelled.
-- Each order is estimated on the live book with the same arithmetic as
-  the "Where to rest" tab; the estimate at its first reading is kept, and
-  the estimate is added up per market per hour while the order rests
-  (nothing across a gap of more than five minutes).
+- PREDICTED (before the fact), once, when the order is first seen: from
+  the book at that moment, and the time-weighted average of what that
+  order — its price, its size — would have earned over the hour and the
+  six hours BEFORE it (owner: "what the prediction should be is kind of a
+  weighted average of what the market looks like over some window prior
+  to the order"). An order that was resting before the server started has
+  no "before" on record.
+- MEASURED (after the fact), while it rests: the same arithmetic on the
+  book as it really stood, added up from one book change to the next (not
+  from samples), per market per hour. Nothing across a gap of more than
+  five minutes in the open-list reads, or while the feed is stale.
+- "Predicted against measured" grades each way of predicting over the
+  orders that rested ten minutes or more; "Measured against paid" holds
+  the measurement to the exchange's own rows.
 - The exchange's payout rows are read every 30 minutes and shown per day
   beside the estimate: paid, estimate, and paid ÷ estimate over the
   markets posted so far. A day is 00:00-24:00 UTC, an assumption until a

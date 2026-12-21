@@ -48,9 +48,9 @@ import time
 
 from .core import Recorder
 from .live import Live, Server, port_from
-from .mine import EARNINGS_EVERY_S, GAP_MAX_S, MINE_EVERY_S, Account, Mine, utc_day
+from .mine import EARNINGS_EVERY_S, MINE_EVERY_S, Account, Mine, utc_day
 from .sink import Chunk, GitHubStore, LocalStore, Spool, iso
-from .spots import rows as spot_rows
+from .spots import PAST_EVERY_S, Past, rows as spot_rows
 from .terms import HOST as TERMS_HOST, Terms
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -192,6 +192,7 @@ class Runner:
         # the account's own orders (recorder/mine.py): only with the live
         # page on AND a page key set, so they are never shown openly
         self.mine = None
+        self.past = Past()
         self._spots_cache: dict = {}
         self.stop = asyncio.Event()
         self._upload_lock = asyncio.Lock()
@@ -528,8 +529,9 @@ class Runner:
             except Exception as e:  # noqa: BLE001 — the page says the read failed
                 self.mine.error = f"my orders: {type(e).__name__}: {e}"[:200]
             now = time.time()
-            if now - self.mine.read_at <= GAP_MAX_S:
-                self.mine.sample(now)       # orders not verified lately earn nothing on the meter
+            age = self.status().get("last_frame_age_s")
+            # the meter runs only on a fresh feed (and, inside, a fresh open list)
+            self.mine.sample(now, fresh=age is not None and age < 60.0)
             if now - self.mine.paid_at > EARNINGS_EVERY_S:
                 try:
                     paid = await asyncio.to_thread(acct.earnings, utc_day(now - 14 * 86400))
@@ -542,6 +544,14 @@ class Runner:
             await self._sleep(MINE_EVERY_S)
         self.mine.save(time.time())
 
+    async def past_loop(self) -> None:
+        """One reading a minute of what every side would earn, for the
+        time-weighted numbers (recorder/spots.py, Past)."""
+        while not self.stop.is_set():
+            if self.terms.by_slug:
+                self.past.sample(self.live, self.terms, time.time())
+            await self._sleep(PAST_EVERY_S)
+
     def spots_view(self, stake: float, window_min: float) -> dict:
         """What /live/spots.json answers; worked out at most once in two
         seconds for the same question."""
@@ -552,7 +562,8 @@ class Runner:
             return hit[1]
         got = {"now_ms": int(now * 1000), "stake": stake, "window_min": window_min,
                "started_ms": int(self.started * 1000),
-               "rows": spot_rows(self.live, self.terms, stake, window_min, int(now * 1000)),
+               "rows": spot_rows(self.live, self.terms, stake, window_min, int(now * 1000),
+                                 self.past),
                "terms": self.terms.report()}
         if len(self._spots_cache) > 50:
             self._spots_cache.clear()
@@ -587,7 +598,9 @@ class Runner:
                         and self.env.get("RECORDER_MINE", "1") != "0"):
                     self.mine = Mine(self.live, self.terms,
                                      os.path.join(self.env.get("RECORDER_STATE_DIR")
-                                                  or "/tmp/recorder-state", "mine.json"))
+                                                  or "/tmp/recorder-state", "mine.json"),
+                                     past=self.past)
+                    self.live.on_book = self.mine.on_book
                 self.http = await Server(self.live, self.live_status,
                                          self.env.get("DASH_PASSWORD", ""),
                                          spots=self.spots_view,
@@ -597,6 +610,7 @@ class Runner:
                     tasks.append(asyncio.create_task(self.mine_loop()))
                 if self.env.get("RECORDER_TERMS", "1") != "0":
                     tasks.append(asyncio.create_task(self.terms_loop()))
+                    tasks.append(asyncio.create_task(self.past_loop()))
                 say(f"live page on port {self.http.port}"
                     + ("" if self.env.get("DASH_PASSWORD") else " — no key set, open"))
             except OSError as e:

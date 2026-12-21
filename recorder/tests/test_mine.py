@@ -157,12 +157,69 @@ class Tracking(unittest.TestCase):
         self.assertEqual(m.orders["a"]["est_at_place"], rate)
         self.assertEqual(m.events[0]["est_day"], round(rate, 4))        # the rate at the start, on its line
         for i in range(1, 4):
+            m.take_orders([self.order("a")], self.T0 + 20 * i)
             m.sample(self.T0 + 20 * i)
         self.assertAlmostEqual(m.orders["a"]["earned"], rate * 60 / 86400)
-        m.sample(self.T0 + 60 + 3600)                                   # an hour unseen: nothing added
+        m.sample(self.T0 + 60 + 3600)                                   # the list not read for an hour: nothing added
         self.assertAlmostEqual(m.orders["a"]["earned"], rate * 60 / 86400)
-        self.assertAlmostEqual(sum(m.hours.values()), rate * 60 / 86400)
-        self.assertAlmostEqual(sum(m.covered.values()), 60.0)
+        m.take_orders([self.order("a")], self.T0 + 3700)                # read again: the meter starts again from here
+        m.sample(self.T0 + 3700)
+        m.sample(self.T0 + 3720)
+        self.assertAlmostEqual(m.orders["a"]["earned"], rate * 80 / 86400)
+        self.assertAlmostEqual(sum(m.hours.values()), rate * 80 / 86400)
+        self.assertAlmostEqual(sum(m.covered.values()), 80.0)
+        self.assertAlmostEqual(m.orders["a"]["life_s"], 80.0)
+
+    def test_the_measurement_follows_each_change_of_the_book(self):
+        """Not samples: a book change between two passes is added up at
+        the second it happened, at the rate that held until then."""
+        m = tracker()
+        rec = core.Recorder()
+        rec.frame(book_frame(SLUG, [("0.653", "246"), ("0.652", "400"), ("0.640", "1000")],
+                             [("0.654", "50"), ("0.655", "700"), ("0.700", "900")]), 1)
+        m.live.on_book = m.on_book
+        m.take_orders([self.order("a")], self.T0)
+        m.sample(self.T0)
+        r1 = m.orders["a"]["est_day"]
+        # 5 s later 754 more shares join our price: our part of the side falls
+        t1 = self.T0 + 5
+        m.live.apply(rec.frame(book_frame(SLUG, [("0.653", "1000"), ("0.652", "400"), ("0.640", "1000")],
+                                          [("0.654", "50"), ("0.655", "700"), ("0.700", "900")],
+                                          t="2026-12-21T00:00:05Z"), int(t1 * 1e9)))
+        r2 = m.orders["a"]["est_day"]
+        self.assertAlmostEqual(r2, 2.5 * 150 / 1000)
+        self.assertLess(r2, r1)
+        self.assertAlmostEqual(m.orders["a"]["earned"], r1 * 5 / 86400)          # the old rate, to the change
+        # 3 s later the ask side empties: nobody is paid
+        t2 = self.T0 + 8
+        m.live.apply(rec.frame(book_frame(SLUG, [("0.653", "1000"), ("0.652", "400"), ("0.640", "1000")],
+                                          [("0.654", "50")], t="2026-12-21T00:00:08Z"), int(t2 * 1e9)))
+        self.assertEqual(m.orders["a"]["est_day"], 0.0)
+        self.assertEqual(m.orders["a"]["why"], "the ask side is under the Target Size")
+        m.take_orders([self.order("a")], self.T0 + 20)
+        m.sample(self.T0 + 20)
+        want = (r1 * 5 + r2 * 3 + 0.0 * 12) / 86400
+        self.assertAlmostEqual(m.orders["a"]["earned"], want)
+        self.assertAlmostEqual(m.orders["a"]["paid_s"], 8.0)
+        self.assertAlmostEqual(m.orders["a"]["life_s"], 20.0)
+        # a 20-second sampler would have billed the first rate for all 20 s
+        self.assertLess(want, r1 * 20 / 86400 * 0.5)
+
+    def test_a_stale_feed_stops_the_meter(self):
+        m = tracker()
+        m.take_orders([self.order("a")], self.T0)
+        m.sample(self.T0)
+        rate = m.orders["a"]["est_day"]
+        m.sample(self.T0 + 20, fresh=False)                            # the pass finds the feed stale
+        for i in (2, 3, 4):
+            m.take_orders([self.order("a")], self.T0 + 20 * i)
+            m.sample(self.T0 + 20 * i, fresh=False)
+        self.assertEqual(m.orders["a"]["earned"], 0.0)                 # nothing while it is stale
+        m.sample(self.T0 + 100)                                        # fresh again: from here on
+        m.take_orders([self.order("a")], self.T0 + 120)
+        m.sample(self.T0 + 120)
+        self.assertAlmostEqual(m.orders["a"]["earned"], rate * 20 / 86400)
+        self.assertAlmostEqual(sum(m.covered.values()), 20.0)
 
     def test_an_order_in_a_market_with_no_terms_or_no_book_says_why(self):
         m = tracker()
@@ -177,6 +234,7 @@ class Tracking(unittest.TestCase):
         m.sample(self.T0)
         rate = m.orders["a"]["est_day"]
         for i in range(1, 181):                                        # one hour, every 20 s
+            m.take_orders([self.order("a")], self.T0 + 20 * i)
             m.sample(self.T0 + 20 * i)
         d = m.days(self.T0 + 3600)[0]
         self.assertEqual((d["day"], d["paid"], d["ratio"], d["open"]), ("2026-12-21", None, None, True))
@@ -199,6 +257,7 @@ class Tracking(unittest.TestCase):
         m = tracker(tmp)
         m.take_orders([self.order("a")], self.T0)
         m.sample(self.T0)
+        m.take_orders([self.order("a")], self.T0 + 20)
         m.sample(self.T0 + 20)
         m.save(self.T0 + 20)
         again = tracker(tmp)
@@ -206,6 +265,61 @@ class Tracking(unittest.TestCase):
         self.assertEqual(list(again.orders), ["a"])
         again.take_orders([self.order("a")], self.T0 + 40)             # the same order is not "placed" again
         self.assertEqual([e["kind"] for e in again.events], ["found"])
+
+    def test_the_prediction_is_made_once_from_the_time_before_the_order(self):
+        m = tracker()
+        m.past = spots.Past()
+        calm = m.live.books.bids[SLUG].copy()
+        # 4 hours with 1,000 at the best bid, then 2 hours as the book is now (96 there)
+        m.live.books.bids[SLUG] = {"0.653": "1000", "0.652": "400", "0.64": "1000"}
+        for i in range(240):
+            m.past.sample(m.live, m.terms, self.T0 + 60 * i)
+        m.live.books.bids[SLUG] = {"0.653": "96", "0.652": "400", "0.64": "1000"}
+        for i in range(240, 360):
+            m.past.sample(m.live, m.terms, self.T0 + 60 * i)
+        t = self.T0 + 360 * 60
+        m.take_orders([], t - 30)                                       # the server was up, with no order
+        m.live.books.bids[SLUG] = calm                                  # the book with our 150 in it
+        m.take_orders([self.order("a")], t)
+        m.sample(t)
+        pred = m.orders["a"]["pred"]
+        thin = 2.5 * 150 / (246 + 400 * 0.5)
+        thick = 2.5 * 150 / 1150
+        self.assertAlmostEqual(pred["now"], thin, places=3)
+        self.assertAlmostEqual(pred["1h"], thin, places=3)             # the last hour was all thin
+        self.assertAlmostEqual(pred["6h"], (thick * 240 + thin * 119.5) / 359.5, places=2)
+        self.assertFalse(m.orders["a"]["found"])
+        m.live.books.bids[SLUG] = {"0.653": "5000"}
+        m.sample(t + 20)
+        self.assertEqual(m.orders["a"]["pred"], pred)                   # never rewritten
+
+    def test_an_order_that_was_there_before_the_server_has_no_before(self):
+        m = tracker()
+        m.past = spots.Past()
+        for i in range(60):
+            m.past.sample(m.live, m.terms, self.T0 + 60 * i)
+        m.take_orders([self.order("a")], self.T0 + 3600)                # the first read ever: found
+        m.sample(self.T0 + 3600)
+        self.assertEqual(sorted(m.orders["a"]["pred"]), ["now"])
+        self.assertTrue(m.orders["a"]["found"])
+
+    def test_each_way_of_predicting_is_graded_against_the_measurement(self):
+        m = tracker()
+        m.take_orders([], self.T0 - 30)
+        m.take_orders([self.order("a")], self.T0)
+        m.sample(self.T0)
+        rate = m.orders["a"]["est_day"]
+        m.orders["a"]["pred"].update({"1h": rate * 2, "6h": rate / 2})
+        self.assertEqual(m.calibration()["now"]["n"], 0)                # under ten minutes: not graded
+        for i in range(1, 46):
+            m.take_orders([self.order("a")], self.T0 + 20 * i)
+            m.sample(self.T0 + 20 * i)
+        c = m.calibration()
+        self.assertEqual((c["now"]["n"], c["now"]["ratio"]), (1, 1.0))
+        self.assertEqual((c["1h"]["ratio"], c["6h"]["ratio"]), (0.5, 2.0))
+        m.take_orders([], self.T0 + 920)                                # it left: still graded
+        self.assertEqual(m.calibration()["now"]["n"], 1)
+        self.assertEqual(len(m.done), 1)
 
     def test_the_view_has_what_the_page_shows(self):
         m = tracker()
@@ -216,6 +330,9 @@ class Tracking(unittest.TestCase):
         self.assertEqual((o["name"], o["group"], o["side"], o["pays"]), ("Ohio, Republican", "States", "bid", True))
         self.assertEqual(o["exit_price"], 0.654)
         self.assertAlmostEqual(v["est_day"], o["est_day"])
+        for k in ("pred", "life_s", "avg_day", "found"):
+            self.assertIn(k, o)
+        self.assertEqual(sorted(v["calibration"]), ["1h", "6h", "now"])
         json.dumps(v)
 
 
