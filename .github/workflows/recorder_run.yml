@@ -1,0 +1,70 @@
+name: Recorder run
+
+# The market recorder (recorder/) for up to six hours on a GitHub runner —
+# the DigitalOcean app was removed, so nothing else runs it. Owner,
+# 2026-12-20: "Yes" to one job file that runs the recorder for up to 6
+# hours when started, and to starting the first run.
+#
+# READ-ONLY against the exchange: it subscribes to the market feed (books
+# and trades) and reads public books. It places nothing, cancels nothing
+# and reads no account data (recorder/main.py; a test pins it).
+#
+# No schedule (owner, 2026-08-24). It runs on a manual dispatch, or when
+# THIS FILE is pushed to main — the ledger_archive pattern, because the
+# session that built it can push but cannot dispatch. One run at a time; a
+# second start waits for the first. GitHub stops a job at six hours, so the
+# recorder is stopped five minutes short of that and uploads its last file.
+#
+# What it writes: branch recorder-data (rec/<date>/... and status.json),
+# through this run's own token. Nothing on main, nothing on deploy.
+# 2026-12-20: first run.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/recorder_run.yml
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "minutes to record (345 at most)"
+        default: "345"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: recorder-run
+  cancel-in-progress: false
+
+jobs:
+  record:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 358
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Record
+        env:
+          POLYMARKET_KEY_ID: ${{ secrets.POLYMARKET_KEY_ID }}
+          POLYMARKET_SECRET_KEY: ${{ secrets.POLYMARKET_SECRET_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MINUTES: ${{ github.event.inputs.minutes || '345' }}
+          PYTHONPATH: .
+        run: |
+          pip install -q -r requirements.txt
+          case "$MINUTES" in ''|*[!0-9]*) MINUTES=345 ;; esac
+          if [ "$MINUTES" -gt 345 ]; then MINUTES=345; fi
+          if [ -z "$POLYMARKET_KEY_ID" ] || [ -z "$POLYMARKET_SECRET_KEY" ]; then
+            echo "the exchange keys are not set in this repository's secrets"; exit 1
+          fi
+          echo "recording for $MINUTES minutes"
+          # the stop signal makes the recorder close and upload its last file
+          timeout --preserve-status --signal=TERM --kill-after=120 "${MINUTES}m" \
+            python3 -u -m recorder.main

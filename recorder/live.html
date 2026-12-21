@@ -1,0 +1,415 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:,">
+<title>Recorder — live</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f6f7f9; --card:#fff; --fg:#14171a; --dim:#667085; --line:#e4e7ec;
+    --ok:#12805c; --warn:#b54708; --bad:#b42318; --up:#d9f2e6; --down:#fde4e1; --hit:#fff3c4; --accent:#2f5fd0; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0f1114; --card:#181b20; --fg:#eceef1; --dim:#98a2b3; --line:#2a2f37;
+      --ok:#3ccb96; --warn:#f0a35e; --bad:#f97066; --up:#12392c; --down:#4a1f1b; --hit:#4a3f12; --accent:#7ea2ff; }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--fg);
+    font: 15px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; -webkit-text-size-adjust: 100%; }
+  .wrap { max-width: 760px; margin: 0 auto; padding: 0 12px calc(24px + env(safe-area-inset-bottom)); }
+  header { position: sticky; top: 0; z-index: 5; background: var(--bg); padding: 10px 0 8px; border-bottom: 1px solid var(--line); }
+  .state { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 17px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--dim); flex: none; }
+  .dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad); }
+  .sub { color: var(--dim); font-size: 13px; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .note { color: var(--warn); font-size: 13px; margin-top: 4px; }
+  h2 { font-size: 15px; margin: 18px 0 6px; display: flex; justify-content: space-between; align-items: baseline; }
+  h2 span { color: var(--dim); font-weight: 400; font-size: 13px; font-variant-numeric: tabular-nums; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .row { display: grid; align-items: center; gap: 8px; padding: 7px 10px; border-top: 1px solid var(--line);
+    font-variant-numeric: tabular-nums; transition: background-color 1.2s ease-out; }
+  .row:first-child { border-top: 0; }
+  .trade { grid-template-columns: 4.6em minmax(0, 1fr) auto auto; font-size: 14px; }
+  .trade .t { color: var(--dim); font-size: 12px; }
+  .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .name small { color: var(--dim); font-size: 12px; }
+  .buy { color: var(--ok); } .sell { color: var(--bad); }
+  .num { text-align: right; white-space: nowrap; }
+  .num small { display: block; color: var(--dim); font-size: 11px; }
+  .mkt { grid-template-columns: minmax(0, 1fr) 4.4em 4.4em 3.6em; cursor: pointer; font-size: 14px; }
+  .mkt.head { cursor: default; color: var(--dim); font-size: 12px; padding: 5px 10px; }
+  .hit { background: var(--hit); transition: none; }
+  .up { background: var(--up); transition: none; }
+  .down { background: var(--down); transition: none; }
+  .empty { padding: 14px 10px; color: var(--dim); font-size: 14px; }
+  .bar { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 8px; }
+  button, select, input { font: inherit; color: var(--fg); background: var(--card); border: 1px solid var(--line);
+    border-radius: 8px; padding: 6px 10px; }
+  button { cursor: pointer; }
+  button.on { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .more { width: 100%; border: 0; border-top: 1px solid var(--line); border-radius: 0; color: var(--accent); }
+  #sheet { position: fixed; inset: 0; z-index: 10; background: rgba(0,0,0,.45); display: flex; align-items: flex-end; justify-content: center; }
+  #sheet[hidden], #keybox[hidden], .note[hidden] { display: none; }
+  .panel { background: var(--card); width: 100%; max-width: 760px; max-height: 86vh; overflow: auto;
+    border-radius: 14px 14px 0 0; padding: 14px 14px calc(18px + env(safe-area-inset-bottom)); }
+  .panel h3 { margin: 0; font-size: 17px; }
+  .phead { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+  .depth { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; font-variant-numeric: tabular-nums; font-size: 14px; }
+  .depth h4 { margin: 0 0 4px; font-size: 12px; color: var(--dim); font-weight: 600; }
+  .lv { display: flex; justify-content: space-between; padding: 3px 6px; border-radius: 4px; position: relative; overflow: hidden; }
+  .lv i { position: absolute; top: 0; bottom: 0; opacity: .16; }
+  .bids .lv i { right: 0; background: var(--ok); } .asks .lv i { left: 0; background: var(--bad); }
+  .lv b, .lv span { position: relative; font-weight: 500; }
+  #keybox { margin-top: 14px; padding: 12px; }
+  #keybox p { margin: 0 0 8px; }
+  #keybox form { display: flex; gap: 6px; }
+  #keybox input { flex: 1; min-width: 0; }
+  footer { color: var(--dim); font-size: 12px; margin-top: 16px; line-height: 1.5; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="state"><span class="dot" id="dot"></span><span id="state">Connecting</span></div>
+    <div class="sub" id="sub">&nbsp;</div>
+    <div class="note" id="note" hidden></div>
+  </header>
+
+  <div class="card" id="keybox" hidden>
+    <p>This page needs the dashboard key.</p>
+    <form id="keyform"><input id="key" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Dashboard key" placeholder="Key"><button type="submit">Open</button></form>
+  </div>
+
+  <h2>Trades <span id="tcount"></span></h2>
+  <div class="card" id="trades"><div class="empty">No trades since the recorder started.</div></div>
+
+  <h2>Markets <span id="mcount"></span></h2>
+  <div class="bar" id="groups"></div>
+  <div class="bar">
+    <select id="sort" aria-label="Sort order">
+      <option value="name">By type and name</option>
+      <option value="recent">Newest change first</option>
+      <option value="changes">Most changes first</option>
+      <option value="trades">Most trades first</option>
+    </select>
+    <button type="button" id="pause">Pause</button>
+  </div>
+  <div class="card" id="markets">
+    <div class="row mkt head"><div>Market</div><div class="num">Bid</div><div class="num">Ask</div><div class="num">Changes</div></div>
+    <div id="mrows"><div class="empty">Waiting for the first data.</div></div>
+  </div>
+
+  <footer>
+    Read-only market data from the recorder. Prices are in cents. Sizes are shares. Times are Eastern Time.
+    In the trades list, a green price shows that the taker bought and a red price shows that the taker sold.
+    Touch a market to see its order book.
+    The page asks the recorder for new data one time each second while it is open.
+  </footer>
+</div>
+
+<div id="sheet" hidden>
+  <div class="panel" role="dialog" aria-modal="true" aria-labelledby="bname">
+    <div class="phead">
+      <div><h3 id="bname"></h3><div class="sub" id="bsub"></div></div>
+      <button type="button" id="bclose">Close</button>
+    </div>
+    <div class="depth">
+      <div class="bids"><h4>Bids</h4><div id="bbids"></div></div>
+      <div class="asks"><h4>Asks</h4><div id="basks"></div></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var ET = 'America/New_York';
+  var POLL_MS = 1000, TRADES_SHOWN = 10, TRADES_MAX = 300;
+  var S = { v: null, boot: null, markets: {}, labels: {}, trades: [], group: '', sort: 'name', paused: false,
+            showAll: false, open: null, fails: 0, key: '', timer: null, busy: false, lastOk: 0, dirty: true };
+  try { S.key = localStorage.getItem('dash_key') || ''; } catch (e) {}
+
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  }
+  function cents(p) {
+    if (p == null || p === '') return '—';
+    var c = Math.round(parseFloat(p) * 1000) / 10;
+    return (isFinite(c) ? String(c) : '—') + '¢';
+  }
+  function size(q) {
+    if (q == null || q === '') return '';
+    var n = parseFloat(q);
+    if (!isFinite(n)) return '';
+    if (n >= 1e6) return (Math.round(n / 1e5) / 10) + 'M';
+    if (n >= 1e4) return Math.round(n / 1e3) + 'k';
+    if (n >= 1e3) return (Math.round(n / 100) / 10) + 'k';
+    return String(Math.round(n * 100) / 100);
+  }
+  function clock(ms) {
+    return new Date(ms).toLocaleTimeString('en-US', { timeZone: ET, hour: 'numeric', minute: '2-digit', second: '2-digit' }).replace(/ ?[AP]M$/, '');
+  }
+  function lab(slug) { return S.labels[slug] || ['Other', slug]; }
+  function flash(node, cls) {
+    node.classList.remove('hit', 'up', 'down');
+    void node.offsetWidth;
+    node.classList.add(cls);
+    setTimeout(function () { node.classList.remove(cls); }, 60);
+  }
+
+  // ---- the header --------------------------------------------------------
+  function header(d) {
+    var st = d.status || {}, m = st.markets || {}, lag = st.lag_ms || {};
+    var age = st.last_frame_age_s, conns = st.connections || {}, live = 0, used = 0;
+    Object.keys(conns).forEach(function (k) {
+      if (conns[k].state === 'idle' || conns[k].state === 'off') return;
+      used += 1; if (conns[k].state === 'live') live += 1;
+    });
+    var dot = 'ok', text = 'Live';
+    if (st.note) { dot = 'bad'; text = 'Not recording'; }
+    else if (used && live < used) { dot = 'bad'; text = 'The exchange connection is down'; }
+    else if (age == null) { dot = 'warn'; text = 'Waiting for the exchange'; }
+    else if (age > 30) { dot = 'warn'; text = 'No message from the exchange for ' + Math.round(age) + ' s'; }
+    $('dot').className = 'dot ' + dot;
+    $('state').textContent = S.paused ? text + ' (page paused)' : text;
+    var parts = [];
+    if (m.listed != null) parts.push((m.heard || 0) + ' of ' + m.listed + ' markets');
+    parts.push((d.totals.per_min || 0).toLocaleString('en-US') + ' changes/min');
+    if (lag.p50 != null) parts.push('delay ' + (Math.abs(lag.p50) < 10000 ? Math.round(lag.p50) + ' ms' : Math.round(lag.p50 / 1000).toLocaleString('en-US') + ' s'));
+    $('sub').textContent = parts.join(' · ');
+    var notes = [];
+    if (st.note) notes.push(st.note);
+    if (st.files && st.files.files_lost) notes.push(st.files.files_lost + ' files lost');
+    if (st.files && st.files.files_waiting > 1) notes.push(st.files.files_waiting + ' files wait for upload');
+    if (st.rest_check && st.rest_check.same_version_differ) notes.push(st.rest_check.same_version_differ + ' book checks differ');
+    if (st.trade_check && st.trade_check.differ) notes.push(st.trade_check.differ + ' trade checks differ');
+    if (d.open) notes.push('No key is set: the page is open to each person who has the address.');
+    $('note').hidden = !notes.length;
+    $('note').textContent = notes.join(' · ');
+    $('tcount').textContent = d.totals.trades.toLocaleString('en-US') + ' since the start';
+    $('mcount').textContent = d.totals.changes.toLocaleString('en-US') + ' changes since the start';
+  }
+
+  // ---- trades ------------------------------------------------------------
+  function tradeRow(t) {
+    var r = el('div', 'row trade'), l = lab(t.s);
+    r.appendChild(el('div', 't', clock(t.ms)));
+    var n = el('div', 'name', l[1] + ' ');
+    n.appendChild(el('small', '', l[0]));
+    r.appendChild(n);
+    r.appendChild(el('div', 'num ' + (t.side === 'buy' ? 'buy' : t.side === 'sell' ? 'sell' : ''), cents(t.p)));
+    r.appendChild(el('div', 'num', size(t.q)));
+    return r;
+  }
+  function drawTrades(fresh) {
+    var box = $('trades');
+    if (!S.trades.length) return;
+    var shown = S.showAll ? S.trades : S.trades.slice(0, TRADES_SHOWN);
+    var frag = document.createDocumentFragment();
+    shown.forEach(function (t, i) {
+      var r = tradeRow(t);
+      if (i < fresh) r.classList.add('hit');
+      frag.appendChild(r);
+    });
+    if (S.trades.length > TRADES_SHOWN) {
+      var b = el('button', 'more', S.showAll ? 'Show the newest ' + TRADES_SHOWN : 'Show all ' + S.trades.length + ' trades in memory');
+      b.type = 'button';
+      b.addEventListener('click', function () { S.showAll = !S.showAll; drawTrades(0); });
+      frag.appendChild(b);
+    }
+    box.replaceChildren(frag);
+    if (fresh) setTimeout(function () {
+      Array.prototype.forEach.call(box.querySelectorAll('.hit'), function (n) { n.classList.remove('hit'); });
+    }, 60);
+  }
+
+  // ---- markets -----------------------------------------------------------
+  var rows = {};                                  // slug -> its row and cells
+  var ORDER = ['Winner', 'Democratic nominee', 'Republican nominee', 'Winning party', 'House control', 'States', 'Other'];
+  function makeRow(slug) {
+    var r = el('div', 'row mkt'), l = lab(slug);
+    var n = el('div', 'name', l[1] + ' ');
+    n.appendChild(el('small', '', l[0]));
+    var bid = el('div', 'num'), ask = el('div', 'num'), ch = el('div', 'num');
+    r.appendChild(n); r.appendChild(bid); r.appendChild(ask); r.appendChild(ch);
+    r.tabIndex = 0; r.setAttribute('role', 'button');
+    r.addEventListener('click', function () { openBook(slug); });
+    r.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openBook(slug); } });
+    return (rows[slug] = { row: r, bid: bid, ask: ask, ch: ch });
+  }
+  function fill(slug, was) {
+    var m = S.markets[slug], c = rows[slug] || makeRow(slug);
+    function cell(node, p, q) {
+      node.textContent = cents(p);
+      node.appendChild(el('small', '', size(q)));
+    }
+    cell(c.bid, m[0], m[1]); cell(c.ask, m[2], m[3]);
+    c.ch.textContent = m[4].toLocaleString('en-US');
+    c.ch.appendChild(el('small', '', m[6] ? m[6] + (m[6] === 1 ? ' trade' : ' trades') : ''));
+    if (was) {
+      var mid = function (x) { return (parseFloat(x[0] || x[2] || 0) + parseFloat(x[2] || x[0] || 0)) / 2; };
+      var a = mid(was), b = mid(m);
+      flash(c.row, b > a ? 'up' : b < a ? 'down' : 'hit');
+    }
+  }
+  function drawGroups() {
+    var have = {};
+    Object.keys(S.markets).forEach(function (s) { have[lab(s)[0]] = 1; });
+    var frag = document.createDocumentFragment();
+    [''].concat(ORDER.filter(function (g) { return have[g]; })).forEach(function (g) {
+      var b = el('button', S.group === g ? 'on' : '', g || 'All');
+      b.type = 'button';
+      b.setAttribute('aria-pressed', S.group === g ? 'true' : 'false');
+      b.addEventListener('click', function () { S.group = g; S.dirty = true; drawGroups(); layout(); });
+      frag.appendChild(b);
+    });
+    $('groups').replaceChildren(frag);
+  }
+  function layout() {
+    var slugs = Object.keys(S.markets).filter(function (s) { return !S.group || lab(s)[0] === S.group; });
+    var key = { recent: 7, changes: 4, trades: 6 }[S.sort];
+    slugs.sort(function (a, b) {
+      if (key != null) {
+        var d = (S.markets[b][key] || 0) - (S.markets[a][key] || 0);
+        if (d) return d;
+      }
+      var la = lab(a), lb = lab(b);
+      return (ORDER.indexOf(la[0]) - ORDER.indexOf(lb[0])) || la[1].localeCompare(lb[1]);
+    });
+    var frag = document.createDocumentFragment();
+    slugs.forEach(function (s) { frag.appendChild((rows[s] || makeRow(s)).row); });
+    if (!slugs.length) frag.appendChild(el('div', 'empty', 'No markets to show.'));
+    $('mrows').replaceChildren(frag);
+    S.dirty = false;
+    S.laidOut = Date.now();
+  }
+
+  // ---- one market's book -------------------------------------------------
+  function levels(box, list) {
+    var max = 0;
+    list.forEach(function (x) { max = Math.max(max, parseFloat(x[1]) || 0); });
+    var frag = document.createDocumentFragment();
+    list.forEach(function (x) {
+      var r = el('div', 'lv'), bar = el('i');
+      bar.style.width = (max ? Math.max(2, 100 * (parseFloat(x[1]) || 0) / max) : 0) + '%';
+      r.appendChild(bar); r.appendChild(el('b', '', cents(x[0]))); r.appendChild(el('span', '', size(x[1])));
+      frag.appendChild(r);
+    });
+    if (!list.length) frag.appendChild(el('div', 'empty', 'No orders.'));
+    box.replaceChildren(frag);
+  }
+  function openBook(slug) {
+    S.open = slug;
+    var l = lab(slug);
+    $('bname').textContent = l[1];
+    $('bsub').textContent = l[0] + ' · ' + slug;
+    $('bbids').replaceChildren(); $('basks').replaceChildren();
+    $('sheet').hidden = false;
+    $('bclose').focus();
+    book();
+  }
+  function closeBook() { S.open = null; $('sheet').hidden = true; }
+  function book() {
+    var slug = S.open;
+    if (!slug) return;
+    ask('/live/book.json?s=' + encodeURIComponent(slug)).then(function (b) {
+      if (S.open !== slug || !b || !b.bids) return;
+      levels($('bbids'), b.bids); levels($('basks'), b.asks);
+      var st = b.stats || {}, bits = [lab(slug)[0], b.bid_levels + ' bid and ' + b.ask_levels + ' ask prices'];
+      if (st.v) bits.push(size(st.v) + ' shares traded');
+      bits.push('last change ' + clock(b.last_ms));
+      $('bsub').textContent = bits.join(' · ');
+    }).catch(function () {});
+  }
+
+  // ---- asking ------------------------------------------------------------
+  function ask(path) {
+    var ctl = new AbortController(), t = setTimeout(function () { ctl.abort(); }, 5000);
+    return fetch(path, { headers: S.key ? { 'X-Dash-Key': S.key } : {}, cache: 'no-store', signal: ctl.signal })
+      .then(function (r) {
+        clearTimeout(t);
+        if (r.status === 401) { var e = new Error('key'); e.key = true; throw e; }
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      }, function (e) { clearTimeout(t); throw e; });
+  }
+  function take(d) {
+    if (d.full) {
+      S.markets = {}; S.labels = d.labels || {}; S.trades = [];
+      Object.keys(rows).forEach(function (s) { delete rows[s]; });
+      S.dirty = true;
+    }
+    var first = d.full;
+    Object.keys(d.markets).forEach(function (s) {
+      var was = S.markets[s];
+      if (!was) S.dirty = true;
+      S.markets[s] = d.markets[s];
+      if (!S.labels[s]) S.labels[s] = ['Other', s];
+      fill(s, first ? null : was);
+    });
+    var fresh = d.trades.slice().reverse();
+    if (fresh.length) {
+      S.trades = fresh.concat(S.trades).slice(0, TRADES_MAX);
+      drawTrades(first ? 0 : fresh.length);
+    }
+    S.v = d.v; S.boot = d.boot;
+    header(d);
+    if (first) drawGroups();
+    if (S.dirty || (S.sort !== 'name' && Object.keys(d.markets).length && Date.now() - (S.laidOut || 0) > 3000)) layout();
+    if (S.open && d.markets[S.open]) book();
+  }
+  function tick() {
+    S.timer = null;
+    if (document.hidden || S.paused || S.busy) return;
+    S.busy = true;
+    var q = S.v == null ? '' : '?since=' + S.v + '&boot=' + encodeURIComponent(S.boot || '');
+    ask('/live/data.json' + q).then(function (d) {
+      S.busy = false; S.fails = 0; S.lastOk = Date.now();
+      $('keybox').hidden = true;
+      take(d);
+      plan(POLL_MS);
+    }).catch(function (e) {
+      S.busy = false;
+      if (e && e.key) {
+        $('keybox').hidden = false;
+        $('dot').className = 'dot warn'; $('state').textContent = 'The key is necessary';
+        return;
+      }
+      S.fails += 1;
+      if (S.fails >= 3) {
+        $('dot').className = 'dot bad';
+        $('state').textContent = 'No answer from the recorder';
+        $('sub').textContent = S.lastOk ? 'Last answer at ' + clock(S.lastOk) : 'No answer yet';
+      }
+      plan(Math.min(POLL_MS * Math.pow(2, Math.min(S.fails, 4)), 15000));
+    });
+  }
+  function plan(ms) { if (S.timer == null) S.timer = setTimeout(tick, ms); }
+
+  $('keyform').addEventListener('submit', function (e) {
+    e.preventDefault();
+    S.key = $('key').value.trim();
+    try { localStorage.setItem('dash_key', S.key); } catch (err) {}
+    S.v = null; plan(0);
+  });
+  $('sort').addEventListener('change', function () { S.sort = $('sort').value; layout(); });
+  $('pause').addEventListener('click', function () {
+    S.paused = !S.paused;
+    $('pause').textContent = S.paused ? 'Resume' : 'Pause';
+    $('pause').className = S.paused ? 'on' : '';
+    if (S.paused) $('state').textContent = 'Paused'; else plan(0);
+  });
+  $('bclose').addEventListener('click', closeBook);
+  $('sheet').addEventListener('click', function (e) { if (e.target === $('sheet')) closeBook(); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeBook(); });
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) plan(0); });
+  plan(0);
+})();
+</script>
+</body>
+</html>

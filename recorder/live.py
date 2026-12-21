@@ -1,0 +1,322 @@
+"""The live page: what the recorder is hearing, as it hears it.
+
+READ-ONLY like the rest of the package. `Live` keeps, in memory, the
+books and the last trades built from the very lines the recorder writes
+to its files (so the page and the record cannot disagree), and `serve`
+answers three GETs on a port of its own:
+
+    /                    the page (recorder/live.html)
+    /live/data.json      what changed since the version the page holds
+    /live/book.json?s=   one market's book, best levels first
+    /health              "ok" (the platform's health check)
+
+The page asks once a second. Each answer carries a version number; the
+next question sends it back and gets only the markets and trades that
+changed since. A restart (a new boot id) sends everything again.
+
+It is on only when RECORDER_HTTP_PORT is set, or when APP=recorder (the
+recorder is then the one program in the container and takes $PORT).
+With DASH_PASSWORD set the data needs the key (X-Dash-Key header or
+?key=, the app's own convention); with none set the page is open — it
+shows public market data and the recorder's health, nothing of the
+account.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import collections
+import gzip
+import hmac
+import json
+import os
+import re
+import time
+from decimal import Decimal
+from urllib.parse import parse_qs, urlparse
+
+from .replay import Books
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{2,150}$")
+TRADES_KEEP = 300
+TRADES_FIRST = 60
+RATE_WINDOW_S = 60
+REQUEST_MAX = 8192
+REQUEST_WAIT_S = 5.0
+
+NAMES = {
+    "aleocc": "Alexandria Ocasio-Cortez", "andbes": "Andy Beshear", "dontru": "Donald Trump",
+    "dontrujr": "Donald Trump Jr.", "dwajoh": "Dwayne Johnson", "elomus": "Elon Musk",
+    "gavnew": "Gavin Newsom", "gleyou": "Glenn Youngkin", "jamtal": "James Talarico",
+    "jbpri": "JB Pritzker", "jdvan": "JD Vance", "jonoss": "Jon Ossoff", "jonste": "Jon Stewart",
+    "jossha": "Josh Shapiro", "kamhar": "Kamala Harris", "margre": "Marjorie Taylor Greene",
+    "markel": "Mark Kelly", "marrub": "Marco Rubio", "micoba": "Michelle Obama",
+    "petbut": "Pete Buttigieg", "rahema": "Rahm Emanuel", "ranpau": "Rand Paul",
+    "rokha": "Ro Khanna", "rondes": "Ron DeSantis", "stasmi": "Stephen A. Smith",
+    "tedcru": "Ted Cruz", "thomas": "Thomas Massie", "tuccar": "Tucker Carlson",
+    "tulgab": "Tulsi Gabbard", "vivram": "Vivek Ramaswamy", "wesmoo": "Wes Moore"}
+STATES = {
+    "al": "Alabama", "ak": "Alaska", "az": "Arizona", "ar": "Arkansas", "ca": "California",
+    "co": "Colorado", "ct": "Connecticut", "de": "Delaware", "fl": "Florida", "ga": "Georgia",
+    "hi": "Hawaii", "id": "Idaho", "il": "Illinois", "in": "Indiana", "ia": "Iowa",
+    "ks": "Kansas", "ky": "Kentucky", "la": "Louisiana", "me": "Maine", "md": "Maryland",
+    "ma": "Massachusetts", "mi": "Michigan", "mn": "Minnesota", "ms": "Mississippi",
+    "mo": "Missouri", "mt": "Montana", "ne": "Nebraska", "nv": "Nevada", "nh": "New Hampshire",
+    "nj": "New Jersey", "nm": "New Mexico", "ny": "New York", "nc": "North Carolina",
+    "nd": "North Dakota", "oh": "Ohio", "ok": "Oklahoma", "or": "Oregon", "pa": "Pennsylvania",
+    "ri": "Rhode Island", "sc": "South Carolina", "sd": "South Dakota", "tn": "Tennessee",
+    "tx": "Texas", "ut": "Utah", "vt": "Vermont", "va": "Virginia", "wa": "Washington",
+    "wv": "West Virginia", "wi": "Wisconsin", "wy": "Wyoming", "dc": "District of Columbia"}
+PARTY = {"dem": "Democrat", "rep": "Republican"}
+
+
+def label(slug: str) -> tuple[str, str]:
+    """(group, readable name) for a market name. A name the table does
+    not know is shown as it is — never guessed."""
+    p = slug.split("-")
+    if slug.startswith("ewc-usp-party-"):
+        return "Winning party", PARTY.get(p[-1], p[-1])
+    if slug.startswith("ewc-usp-2028-"):
+        return "Winner", NAMES.get(p[-1], p[-1])
+    if slug.startswith("enwc-uspres-nom-dem-"):
+        return "Democratic nominee", NAMES.get(p[-1], p[-1])
+    if slug.startswith("enwc-uspres-nom-rep-"):
+        return "Republican nominee", NAMES.get(p[-1], p[-1])
+    if slug.startswith("paccc-usho-"):
+        return "House control", PARTY.get(p[-1], p[-1])
+    if slug.startswith("pvwc-usp-") and len(p) > 2:
+        return "States", f"{STATES.get(p[2], p[2].upper())}, {PARTY.get(p[-1], p[-1])}"
+    return "Other", slug
+
+
+class Live:
+    """The books and the last trades, with a version number that goes up
+    by one for every line that changed something."""
+
+    def __init__(self, boot: str = ""):
+        self.boot = boot
+        self.books = Books()
+        self.v = 0
+        self.mk: dict[str, dict] = {}
+        self.trades: collections.deque = collections.deque(maxlen=TRADES_KEEP)
+        self.changes = 0
+        self.trade_n = 0
+        self._rate: collections.deque = collections.deque()     # [second, changes]
+
+    def _row(self, slug: str) -> dict:
+        row = self.mk.get(slug)
+        if row is None:
+            row = self.mk[slug] = {"v": 0, "changes": 0, "moves": 0, "trades": 0,
+                                   "last_ms": 0, "last_trade": None}
+        return row
+
+    def apply(self, lines: list[dict]) -> None:
+        for line in lines or ():
+            t, slug = line.get("t"), line.get("s")
+            if not slug or t not in ("f", "d", "tr"):
+                continue
+            ms = int((line.get("r") or time.time_ns()) // 1_000_000)
+            if t == "tr":
+                row = self._row(slug)
+                self.v += 1
+                self.trade_n += 1
+                row["trades"] += 1
+                row["v"] = self.v
+                row["last_ms"] = ms
+                row["last_trade"] = [line.get("p"), line.get("q")]
+                taker = line.get("tk") or ["", ""]
+                self.trades.append({"v": self.v, "ms": ms, "s": slug, "p": line.get("p"),
+                                    "q": line.get("q"),
+                                    "side": str(taker[0] if taker else "").lower()})
+                continue
+            before = self.books.best(slug) if slug in self.books.bids else None
+            if self.books.apply(line) is None:
+                continue
+            row = self._row(slug)
+            self.v += 1
+            row["v"] = self.v
+            row["last_ms"] = ms
+            if t == "d":
+                row["changes"] += 1
+                self.changes += 1
+                after = self.books.best(slug)
+                if before is not None and (before[0][0], before[1][0]) != (after[0][0], after[1][0]):
+                    row["moves"] += 1
+                sec = ms // 1000
+                if self._rate and self._rate[-1][0] == sec:
+                    self._rate[-1][1] += 1
+                else:
+                    self._rate.append([sec, 1])
+                while self._rate and self._rate[0][0] < sec - RATE_WINDOW_S:
+                    self._rate.popleft()
+
+    def forget(self, keep: set[str]) -> None:
+        """Markets taken off the watch list leave the page."""
+        for slug in [s for s in self.mk if s not in keep]:
+            del self.mk[slug]
+            self.books.bids.pop(slug, None)
+            self.books.asks.pop(slug, None)
+            self.books.stats.pop(slug, None)
+
+    def changes_per_min(self, now: float | None = None) -> int:
+        sec = int(now if now is not None else time.time())
+        return sum(n for s, n in self._rate if s > sec - RATE_WINDOW_S)
+
+    def market(self, slug: str) -> list:
+        (bid, bid_q), (ask, ask_q) = self.books.best(slug)
+        row = self.mk[slug]
+        return [bid, bid_q, ask, ask_q, row["changes"], row["moves"], row["trades"],
+                row["last_ms"], row["last_trade"]]
+
+    def data(self, since: int | None, boot: str | None, status: dict | None = None) -> dict:
+        """Everything (`full`) for a page that holds nothing or holds
+        another boot's version; else only what changed after `since`."""
+        full = since is None or boot != self.boot or since > self.v or since < 0
+        if full:
+            slugs = list(self.mk)
+            trades = list(self.trades)[-TRADES_FIRST:]
+        else:
+            slugs = [s for s, row in self.mk.items() if row["v"] > since]
+            trades = [t for t in self.trades if t["v"] > since]
+        out = {"boot": self.boot, "v": self.v, "now_ms": int(time.time() * 1000), "full": full,
+               "markets": {s: self.market(s) for s in slugs},
+               "trades": trades,
+               "totals": {"changes": self.changes, "trades": self.trade_n,
+                          "per_min": self.changes_per_min()},
+               "status": status or {}}
+        if full:
+            out["labels"] = {s: list(label(s)) for s in slugs}
+        return out
+
+    def book(self, slug: str, depth: int = 12) -> dict | None:
+        if slug not in self.books.bids:
+            return None
+        bids = sorted(self.books.bids[slug].items(), key=lambda kv: Decimal(kv[0]), reverse=True)
+        asks = sorted(self.books.asks[slug].items(), key=lambda kv: Decimal(kv[0]))
+        group, name = label(slug)
+        return {"s": slug, "group": group, "name": name, "v": self.mk[slug]["v"],
+                "last_ms": self.mk[slug]["last_ms"],
+                "bids": [list(x) for x in bids[:depth]], "asks": [list(x) for x in asks[:depth]],
+                "bid_levels": len(bids), "ask_levels": len(asks),
+                "stats": dict(self.books.stats.get(slug) or {})}
+
+
+def allowed(headers: dict, query: dict, password: str) -> bool:
+    """No password set: open. Else the key, in the X-Dash-Key header or
+    as ?key= (the app's own two ways in)."""
+    if not password:
+        return True
+    for given in (headers.get("x-dash-key", ""), (query.get("key") or [""])[0]):
+        if given and hmac.compare_digest(given.encode(), password.encode()):
+            return True
+    return False
+
+
+def page_text() -> str:
+    with open(os.path.join(HERE, "live.html"), encoding="utf-8") as f:
+        return f.read()
+
+
+class Server:
+    """A small HTTP server on the recorder's own event loop: GET only,
+    four paths, one answer a connection."""
+
+    def __init__(self, live: Live, status=None, password: str = "", note: str = ""):
+        self.live = live
+        self.status = status or (lambda: {})
+        self.password = password
+        self.note = note
+        self.page = page_text().encode()
+        self.srv = None
+        self.port = 0
+
+    async def start(self, port: int, bind: str = "0.0.0.0") -> "Server":
+        self.srv = await asyncio.start_server(self._client, bind, port, limit=REQUEST_MAX)
+        self.port = self.srv.sockets[0].getsockname()[1]
+        return self
+
+    async def close(self) -> None:
+        if self.srv is not None:
+            self.srv.close()
+            try:
+                await asyncio.wait_for(self.srv.wait_closed(), timeout=2)
+            except asyncio.TimeoutError:
+                pass
+
+    async def _client(self, reader, writer) -> None:
+        try:
+            head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout=REQUEST_WAIT_S)
+            code, body, ctype, gz_ok = self._answer(head)
+            if gz_ok and len(body) > 1024:
+                body = gzip.compress(body, 5)
+                enc = b"Content-Encoding: gzip\r\n"
+            else:
+                enc = b""
+            reason = {200: "OK", 400: "Bad Request", 401: "Unauthorized", 404: "Not Found",
+                      405: "Method Not Allowed"}.get(code, "OK")
+            writer.write(f"HTTP/1.1 {code} {reason}\r\nContent-Type: {ctype}\r\n".encode() + enc
+                         + f"Content-Length: {len(body)}\r\nCache-Control: no-store\r\n"
+                           f"X-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n".encode()
+                         + body)
+            await asyncio.wait_for(writer.drain(), timeout=REQUEST_WAIT_S)
+        except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, asyncio.TimeoutError,
+                ConnectionError, OSError):
+            pass
+        finally:
+            try:
+                writer.close()
+            except OSError:
+                pass
+
+    def _answer(self, head: bytes) -> tuple[int, bytes, str, bool]:
+        text = head.decode("latin-1")
+        first, _, rest = text.partition("\r\n")
+        parts = first.split(" ")
+        if len(parts) != 3:
+            return 400, b"bad request", "text/plain", False
+        headers = {}
+        for row in rest.split("\r\n"):
+            k, sep, v = row.partition(":")
+            if sep:
+                headers[k.strip().lower()] = v.strip()
+        gz_ok = "gzip" in headers.get("accept-encoding", "")
+        if parts[0] not in ("GET", "HEAD"):
+            return 405, b"read-only", "text/plain", False
+        u = urlparse(parts[1])
+        path = u.path.rstrip("/") or "/"
+        query = parse_qs(u.query)
+        if path == "/health":
+            return 200, b"ok", "text/plain", False
+        if path in ("/", "/live", "/index.html"):
+            return 200, self.page, "text/html; charset=utf-8", gz_ok
+        if path in ("/live/data.json", "/live/book.json"):
+            if not allowed(headers, query, self.password):
+                return 401, b'{"ok":false,"note":"key"}', "application/json", False
+            if path == "/live/book.json":
+                slug = (query.get("s") or [""])[0]
+                got = self.live.book(slug) if SLUG.match(slug) else None
+                if got is None:
+                    return 404, b'{"ok":false,"note":"no such market"}', "application/json", False
+                return 200, json.dumps(got, separators=(",", ":")).encode(), "application/json", gz_ok
+            raw = (query.get("since") or [""])[0]
+            since = int(raw) if raw.isdigit() else None
+            try:
+                status = self.status()
+            except Exception as e:  # noqa: BLE001 — the books still go out
+                status = {"note": f"{type(e).__name__}: {e}"[:160]}
+            if self.note:
+                status = {**status, "note": self.note}
+            got = self.live.data(since, (query.get("boot") or [None])[0], status)
+            got["open"] = not self.password
+            return 200, json.dumps(got, separators=(",", ":")).encode(), "application/json", gz_ok
+        return 404, b"not found", "text/plain", False
+
+
+def port_from(env) -> int:
+    """RECORDER_HTTP_PORT, or $PORT (8080) when the recorder is the one
+    program in the container (APP=recorder). 0 = no page."""
+    raw = str(env.get("RECORDER_HTTP_PORT") or "").strip()
+    if not raw and str(env.get("APP") or "").strip().lower() == "recorder":
+        raw = str(env.get("PORT") or "8080").strip()
+    return int(raw) if raw.isdigit() else 0

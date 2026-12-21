@@ -53,6 +53,10 @@ def children() -> dict[str, list[str]]:
         procs["2.0"] = [sys.executable, "-u", "-m", "v2.main"]
     if os.environ.get("V3_ENABLED", "1") == "0":
         print("launcher: 3.0 disabled by V3_ENABLED=0", flush=True)
+    elif app_choice() == "recorder":
+        # the recorder alone (owner, 2026-12-20): no trading app at all;
+        # the recorder serves its live page on $PORT (recorder/live.py)
+        print("launcher: recorder only — no trading app started", flush=True)
     elif not (os.environ.get("POLYMARKET_KEY_ID") and os.environ.get("POLYMARKET_SECRET_KEY")):
         print("launcher: 3.0 skipped — exchange keys not set", flush=True)
     elif app_choice() == "lite":
@@ -79,18 +83,23 @@ def recorder_wanted() -> bool:
     want = os.environ.get("RECORDER", "").strip()
     if want == "0":
         return False
+    if os.environ.get("APP", "").strip().lower() == "recorder":
+        # the recorder is the one program: it starts even with no keys,
+        # so its page can answer and say that the keys are missing
+        return True
     if not (os.environ.get("POLYMARKET_KEY_ID") and os.environ.get("POLYMARKET_SECRET_KEY")):
         return False
     return want == "1" or os.path.exists(os.path.join(HERE, "recorder", "ACTIVE"))
 
 
 def app_choice() -> str:
-    """Which app serves the page: APP=lite|v3 in the environment wins;
-    otherwise the simple app when the marker file lite/ACTIVE ships in
-    the image, else 3.0. Switching back is deleting that one file on
-    main and deploying."""
+    """Which app serves the page: APP=lite|v3|recorder in the environment
+    wins; otherwise the simple app when the marker file lite/ACTIVE ships
+    in the image, else 3.0. Switching back is deleting that one file on
+    main and deploying. APP=recorder starts neither: the read-only
+    recorder is then the one program and serves its own live page."""
     want = os.environ.get("APP", "").strip().lower()
-    if want in ("lite", "v3"):
+    if want in ("lite", "v3", "recorder"):
         return want
     return "lite" if os.path.exists(os.path.join(HERE, "lite", "ACTIVE")) else "v3"
 
