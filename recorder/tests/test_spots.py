@@ -147,6 +147,43 @@ class Arithmetic(unittest.TestCase):
         self.assertEqual(m["sides"]["bid"]["est_day"], 0.0)
 
 
+class IfFilled(unittest.TestCase):
+    BIDS = book([(.653, 96), (.652, 400), (.640, 1000)])
+    ASKS = book([(.654, 50), (.655, 700), (.700, 900)])
+    TERM = {"pid": "politics_10", "pool": 10.0, "target": 500.0, "df": 0.5, "max_spread": 0.055,
+            "event_n": 2, "side_pool": 2.5}
+
+    def test_a_filled_bid_can_rest_its_exit_trade_back_or_hedge(self):
+        f = spots.if_filled("bid", 0.653, 100, self.BIDS, self.ASKS, 0.001, self.TERM,
+                            book([(.340, 500)]), book([(.345, 60), (.350, 500)]))
+        self.assertEqual((f["rest_price"], f["rest_kind"]), (0.654, "pays"))
+        self.assertAlmostEqual(f["rest_gain"], 0.1)                     # 100 shares x 0.1c
+        self.assertAlmostEqual(f["rest_est_day"], 2.5 * 100 / (150 + 700 * 0.5))
+        self.assertAlmostEqual(f["back"], (0.652 - 0.653) * 100)        # into the bids left under it
+        self.assertAlmostEqual(f["hedge"], (1 - 0.653 - (60 * .345 + 40 * .350) / 100) * 100)
+        self.assertAlmostEqual(f["flat"], max(f["back"], f["hedge"]))
+
+    def test_a_filled_ask_is_a_short(self):
+        f = spots.if_filled("ask", 0.654, 100, self.BIDS, self.ASKS, 0.001, self.TERM,
+                            book([(.340, 500)]), book([(.345, 60)]))
+        self.assertEqual(f["rest_price"], 0.653)
+        self.assertAlmostEqual(f["rest_gain"], 0.1)
+        self.assertAlmostEqual(f["back"], (0.654 - 0.655) * 100)        # buy it back from the asks above
+        self.assertAlmostEqual(f["hedge"], (0.654 + 0.340 - 1) * 100)   # sell the other outcome too
+
+    def test_what_the_books_cannot_say_is_none(self):
+        f = spots.if_filled("bid", 0.653, 5000, self.BIDS, self.ASKS, 0.001, self.TERM, None, None)
+        self.assertEqual((f["back"], f["hedge"], f["flat"]), (None, None, None))
+        self.assertIsNone(spots.pair_of("ewc-usp-2028-11-07-jdvan"))
+        self.assertEqual(spots.pair_of("pvwc-usp-oh-2028-11-07-rep"), "pvwc-usp-oh-2028-11-07-dem")
+
+    def test_an_exit_in_a_market_with_a_short_side_earns_nothing(self):
+        f = spots.if_filled("ask", 0.654, 100, self.BIDS, book([(.654, 50)]), 0.001, self.TERM,
+                            None, None)
+        self.assertEqual(f["rest_est_day"], 0.0)
+        self.assertNotEqual(f["rest_kind"], "pays")
+
+
 class Stability(unittest.TestCase):
     def test_range_moves_and_taker_flow_in_the_window(self):
         h = spots.History()
@@ -207,6 +244,10 @@ class Answer(unittest.IsolatedAsyncioTestCase):
             self.assertAlmostEqual(by["ask"]["gap"], 843.8)
             self.assertAlmostEqual(by["ask"]["side_pool"], 5.0)
             self.assertEqual(by["ask"]["tick"], 0.001)
+            for k in ("exit_price", "exit_est_day", "exit_gain", "exit_pays", "back", "hedge", "flat"):
+                self.assertIn(k, by["ask"])
+            self.assertEqual(by["ask"]["exit_price"], 0.724)
+            self.assertFalse(by["ask"]["exit_pays"])       # the side it filled is short again
             code, _h, body = await get(srv.port, "/live/spots.json?stake=abc&window=9999&key=pw")
             d = json.loads(body)
             self.assertEqual((d["stake"], d["window_min"]), (100.0, 360.0))      # bad input, safe values
