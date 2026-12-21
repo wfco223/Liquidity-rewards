@@ -155,7 +155,7 @@
     <div class="card" id="mevents"><div class="empty">No change since the server started.</div></div>
     <footer>
       The server reads your open orders about each 20 seconds. It only reads: it does not place, change or cancel an order.
-      "Predicted" is made one time, when the server first sees the order: from the book at that moment, and from the average of the hour and of the 6 hours before the order.
+      "Predicted" is made one time, when the server first sees the order: the average of what that order would have earned in the hour before it, and in the 6 hours before it.
       "Measured" is the reward arithmetic on the order book as it was, added up at each change of the book while the order rests. A day is 00:00 to 24:00 UTC (7 PM to 7 PM Eastern Time).
       "Paid" is the exchange's own payout row for that market and day. The exchange posts it later, market by market.
       When an order leaves the list, the list does not show if it filled or was cancelled.
@@ -605,10 +605,9 @@
       c.appendChild(el('div', 'l3', 'Measured: ' + money(r.earned) + ' in ' + dur(r.life_s)
         + (r.avg_day == null ? '' : ' = ' + money(r.avg_day) + ' a day on average') + ' · earned in ' + (r.life_s ? Math.round(100 * r.paid_s / r.life_s) : 0) + '% of the time'));
       var pr = r.pred || {}, pb = [];
-      if (pr.now != null) pb.push(money(pr.now) + ' from the book then');
       if (pr['1h'] != null) pb.push(money(pr['1h']) + ' from the hour before');
       if (pr['6h'] != null) pb.push(money(pr['6h']) + ' from the ' + (pr['6h_min'] >= 330 ? '6 hours' : Math.round(pr['6h_min']) + ' min') + ' before');
-      c.appendChild(el('div', 'l3', 'Predicted a day: ' + (pb.length ? pb.join(' · ') : 'not yet')
+      c.appendChild(el('div', 'l3', 'Predicted a day: ' + (pb.length ? pb.join(' · ') : 'none')
         + (r.found ? ' (the order was there before the server started, so there is no "before")' : '')));
       if (r.exit_price != null) {
         c.appendChild(el('div', 'l3', 'If filled: exit order at ' + pc(r.exit_price) + (r.exit_pays ? ' earns ' + money(r.exit_est_day) + ' a day' : ' earns nothing now')
@@ -622,7 +621,7 @@
 
     frag = document.createDocumentFragment();
     var cal = d.calibration || {}, any = false;
-    [['now', 'The book at the start'], ['1h', 'The hour before'], ['6h', 'The 6 hours before']].forEach(function (k) {
+    [['1h', 'The hour before'], ['6h', 'The 6 hours before']].forEach(function (k) {
       var c = cal[k[0]];
       if (!c || !c.n) return;
       any = true;

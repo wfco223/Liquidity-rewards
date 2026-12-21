@@ -78,10 +78,11 @@ and a test holds the file to those two.
 - The open list is read every 20 seconds. An order is "placed" at the
   read that first shows it and "left the list" at the read that no longer
   does; the list does not say whether it filled or was cancelled.
-- PREDICTED (before the fact), once, when the order is first seen: from
-  the book at that moment, and the time-weighted average of what that
-  order — its price, its size — would have earned over the hour and the
-  six hours BEFORE it (owner: "what the prediction should be is kind of a
+- PREDICTED (before the fact), once, when the order is first seen: the
+  time-weighted average of what that order — its price, its size — would
+  have earned over the hour and the six hours BEFORE it. The book at the
+  moment of placing is kept in the record but not shown (owner,
+  2026-12-21: "we don't need the moment I place the order") (owner: "what the prediction should be is kind of a
   weighted average of what the market looks like over some window prior
   to the order"). An order that was resting before the server started has
   no "before" on record.
