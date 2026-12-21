@@ -40,6 +40,7 @@ import time
 from decimal import Decimal
 from urllib.parse import parse_qs, urlparse
 
+from . import handover as handover_rules
 from .replay import Books
 from .spots import History
 
@@ -246,8 +247,9 @@ class Server:
     four paths, one answer a connection."""
 
     def __init__(self, live: Live, status=None, password: str = "", note: str = "",
-                 spots=None, mine=None, widget=None):
+                 spots=None, mine=None, widget=None, handover=None):
         self.mine = mine
+        self.handover = handover
         self.widget = widget
         self.live = live
         self.status = status or (lambda: {})
@@ -323,6 +325,17 @@ class Server:
             if self.widget is None:
                 return 404, b'{"ok":false,"note":"not on"}', "application/json", False
             return (200, json.dumps(self.widget(), separators=(",", ":")).encode(),
+                    "application/json", gz_ok)
+        if path == handover_rules.PATH:
+            # the kept state, for the next copy of this server at a deploy
+            # (recorder/handover.py): only to a request signed with the
+            # page key, never to the key itself and never without one set
+            if not self.password or self.handover is None:
+                return 404, b'{"ok":false,"note":"not on"}', "application/json", False
+            if not handover_rules.check(self.password, headers.get(handover_rules.HEADER, ""),
+                                        time.time()):
+                return 401, b'{"ok":false,"note":"key"}', "application/json", False
+            return (200, json.dumps(self.handover(), separators=(",", ":")).encode(),
                     "application/json", gz_ok)
         if path == "/live/mine.json":
             # the account's own orders: never without a key, whatever else is open

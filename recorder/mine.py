@@ -447,13 +447,47 @@ class Mine:
                 j = json.load(f)
         except (OSError, ValueError):
             return
-        self.hours = {k: float(v) for k, v in (j.get("hours") or {}).items()}
-        self.covered = {k: float(v) for k, v in (j.get("covered") or {}).items()}
-        self.paid = dict(j.get("paid") or {})
-        self.orders = dict(j.get("orders") or {})
-        self.events.extend(j.get("events") or [])
-        self.done.extend(j.get("done") or [])
+        self.take_state(j)
+
+    def empty(self) -> bool:
+        """Nothing measured and nothing known: a start on an empty disk."""
+        return not (self.orders or self.hours or self.covered or self.paid or self.done)
+
+    def state(self) -> dict:
+        """All that is kept from one start to the next: the file on the
+        disk, and what a new copy of the server is handed at a deploy
+        (recorder/handover.py)."""
+        return {"hours": self.hours, "covered": self.covered, "paid": self.paid,
+                "orders": self.orders, "events": list(self.events), "done": list(self.done)}
+
+    def take_state(self, j: dict) -> bool:
+        """Take a kept state. A state of the wrong shape is refused whole
+        and changes nothing."""
+        try:
+            hours = {str(k): float(v) for k, v in (j.get("hours") or {}).items()}
+            covered = {str(k): float(v) for k, v in (j.get("covered") or {}).items()}
+            for k in hours:
+                float(k.rsplit("|", 1)[1])
+            for k in covered:
+                float(k)
+            paid, orders = dict(j.get("paid") or {}), dict(j.get("orders") or {})
+            events, done = list(j.get("events") or []), list(j.get("done") or [])
+            for rec in orders.values():
+                if not (isinstance(rec, dict) and rec.get("id") and rec.get("s")
+                        and rec.get("side") in ("bid", "ask")):
+                    return False
+                float(rec["price"]), float(rec["qty"])
+        except (AttributeError, TypeError, ValueError, IndexError, KeyError):
+            return False
+        self.hours, self.covered, self.paid, self.orders = hours, covered, paid, orders
+        self.events.clear()
+        self.events.extend(events)
+        self.done.clear()
+        self.done.extend(done)
         self.first = not self.orders
+        self.mark = {}
+        self._index()
+        return True
 
     def save(self, now: float) -> None:
         if not self.path:
@@ -465,9 +499,7 @@ class Mine:
             os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
             tmp = self.path + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
-                json.dump({"hours": self.hours, "covered": self.covered, "paid": self.paid,
-                           "orders": self.orders, "events": list(self.events),
-                           "done": list(self.done)}, f)
+                json.dump(self.state(), f)
             os.replace(tmp, self.path)
             self.saved_at = now
         except OSError as e:

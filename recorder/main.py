@@ -53,7 +53,7 @@ from .live import Live, Server, port_from
 from .mine import EARNINGS_EVERY_S, MINE_EVERY_S, Account, Mine, utc_day
 from .sink import Chunk, GitHubStore, LocalStore, Spool, iso
 from .spots import PAST_EVERY_S, Past, rows as spot_rows
-from . import refill, summary
+from . import handover, refill, summary
 from .terms import HOST as TERMS_HOST, Terms
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -199,6 +199,9 @@ class Runner:
         # the six hours before this start, read back once from the
         # recorded files on the public data branch (recorder/refill.py)
         self.refill = {"state": "off", "error": ""}
+        # the measured totals, asked of the old copy of this server at a
+        # deploy (recorder/handover.py)
+        self.handover = {"state": "off", "note": ""}
         self._spots_cache: dict = {}
         self._widget_cache = None
         self.stop = asyncio.Event()
@@ -491,6 +494,7 @@ class Runner:
                                     "connections", "last_frame_age_s", "lag_ms",
                                     "trade_check", "rest_check", "files")}
         out["refill"] = dict(self.refill)
+        out["handover"] = dict(self.handover)
         return out
 
     async def terms_loop(self) -> None:
@@ -560,6 +564,37 @@ class Runner:
             if self.terms.by_slug:
                 self.past.sample(self.live, self.terms, time.time())
             await self._sleep(PAST_EVERY_S)
+
+    def give_handover(self) -> dict:
+        """What the next copy of this server is handed at a deploy."""
+        return {"at_ms": int(time.time() * 1000), "boot": self.boot,
+                "state": self.mine.state()}
+
+    async def take_handover(self) -> None:
+        """Before this copy opens its port: when its own disk had nothing,
+        ask the page's address for the kept state. At a deploy the old
+        copy still answers there. One try, eight seconds."""
+        url = self.env.get("RECORDER_SELF_URL", "")
+        if not url:
+            self.handover = {"state": "off", "note": "no page address in the settings"}
+            return
+        if not self.mine.empty():
+            self.handover = {"state": "not needed", "note": "this copy's own disk had the totals"}
+            return
+        got, note = await asyncio.to_thread(handover.fetch, url, self.env.get("DASH_PASSWORD", ""))
+        if got is None:
+            self.handover = {"state": "none", "note": note}
+        elif got.get("boot") == self.boot:
+            self.handover = {"state": "none", "note": "the answer came from this copy itself"}
+        elif not self.mine.take_state(got["state"]):
+            self.handover = {"state": "none", "note": "the old copy's state was not usable"}
+        else:
+            self.mine.save(time.time())
+            self.handover = {"state": "taken", "note": "", "from_boot": str(got.get("boot", ""))[:16],
+                             "at_ms": int(got.get("at_ms") or 0), "orders": len(self.mine.orders),
+                             "hours": len(self.mine.covered)}
+        say(f"handover: {self.handover['state']}"
+            + (f" — {self.handover['note']}" if self.handover.get("note") else ""))
 
     async def refill_loop(self) -> None:
         """Once after a start: the readings of the last six hours from
@@ -660,6 +695,7 @@ class Runner:
                                                   or "/tmp/recorder-state", "mine.json"),
                                      past=self.past)
                     self.live.on_book = self.mine.on_book
+                    await self.take_handover()
                 self.http = await Server(self.live, self.live_status,
                                          self.env.get("DASH_PASSWORD", ""),
                                          spots=self.spots_view,
@@ -667,7 +703,9 @@ class Runner:
                                          if self.mine is not None else None,
                                          widget=self.widget_view
                                          if self.env.get("RECORDER_WIDGET", "1") != "0"
-                                         else None).start(port)
+                                         else None,
+                                         handover=self.give_handover
+                                         if self.mine is not None else None).start(port)
                 if self.mine is not None:
                     tasks.append(asyncio.create_task(self.mine_loop()))
                 if self.env.get("RECORDER_TERMS", "1") != "0":
