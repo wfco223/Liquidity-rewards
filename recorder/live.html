@@ -595,11 +595,11 @@
       nm.appendChild(el('small', '', r.group));
       top.appendChild(nm);
       top.appendChild(el('span', 'money', money(r.est_day) + ' a day'));
-      top.appendChild(el('span', 'what', (r.side === 'bid' ? 'Bid ' : 'Ask ') + pc(r.price) + ' · ' + shares(r.qty) + ' shares · ' + (Math.round(r.share * 1000) / 10) + '% of the side'));
+      top.appendChild(el('span', 'what', (r.side === 'bid' ? 'Bid ' : 'Ask ') + (r.price > 0 ? pc(r.price) : 'price not read') + ' · ' + shares(r.qty) + ' shares · ' + (Math.round(r.share * 1000) / 10) + '% of the side'));
       top.appendChild(el('span', 'pct', 'now'));
       c.appendChild(top);
       var l3 = el('div', 'l3');
-      l3.appendChild(el('span', 'tag ' + (r.pays ? 'ok' : 'warn'), r.pays ? 'Earns' : 'Earns nothing'));
+      l3.appendChild(el('span', 'tag ' + (r.pays ? 'ok' : 'warn'), r.pays ? 'Earns' : r.price > 0 ? 'Earns nothing' : 'Not scored'));
       l3.appendChild(document.createTextNode(' ' + (r.pays ? '' : r.why + ' · ') + 'seen for ' + dur((d.now_ms - r.first_ms) / 1000)));
       c.appendChild(l3);
       c.appendChild(el('div', 'l3', 'Measured: ' + money(r.earned) + ' in ' + dur(r.life_s)

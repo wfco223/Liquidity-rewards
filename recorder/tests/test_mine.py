@@ -37,6 +37,19 @@ class Reading(unittest.TestCase):
         self.assertEqual(side("ORDER_INTENT_SELL_LONG"), "ask")
         self.assertEqual(mine.order_of({**row("1", "", 0.4, 10), "side": "ORDER_SIDE_BUY"})["side"], "bid")
 
+    def test_the_price_is_read_when_it_comes_as_a_record(self):
+        # 2026-12-21: the real open list sent the price as a record, the
+        # reader took plain numbers only, and the page said "Bid 0c"
+        for sent in ({"value": "0.03", "currency": "USD"}, {"units": 0, "nanos": 30000000},
+                     {"amount": 0.03}, "0.03", 0.03):
+            got = mine.order_of({**row("1", "ORDER_INTENT_BUY_LONG", 0, 43.7), "price": sent})
+            self.assertAlmostEqual(got["price"], 0.03, places=9, msg=repr(sent))
+        got = mine.order_of({**row("1", "ORDER_INTENT_BUY_LONG", 0.03, 1),
+                             "leavesQuantity": {"value": "43.7"}})
+        self.assertEqual(got["qty"], 43.7)
+        self.assertEqual(mine.num({"what": 1}), 0.0)
+        self.assertEqual(mine.num(None), 0.0)
+
     def test_a_finished_or_empty_row_is_not_an_order(self):
         self.assertIsNone(mine.order_of(row("1", "ORDER_INTENT_BUY_LONG", 0.4, 10, state="ORDER_STATE_FILLED")))
         self.assertIsNone(mine.order_of(row("", "ORDER_INTENT_BUY_LONG", 0.4, 10)))
@@ -220,6 +233,18 @@ class Tracking(unittest.TestCase):
         m.sample(self.T0 + 120)
         self.assertAlmostEqual(m.orders["a"]["earned"], rate * 20 / 86400)
         self.assertAlmostEqual(sum(m.covered.values()), 20.0)
+
+    def test_an_order_with_no_price_is_not_scored_and_says_so(self):
+        m = tracker()
+        m.take_orders([self.order("a"), self.order("p", price=0.0)], self.T0)
+        m.sample(self.T0)
+        self.assertEqual(m.orders["p"]["why"], mine.NO_PRICE)
+        self.assertEqual((m.orders["p"]["est_day"], m.orders["p"]["pays"]), (0.0, False))
+        alone = tracker()
+        alone.take_orders([self.order("a")], self.T0)
+        alone.sample(self.T0)
+        self.assertGreater(m.orders["a"]["est_day"], 0)
+        self.assertEqual(m.orders["a"]["est_day"], alone.orders["a"]["est_day"])   # the other order is untouched
 
     def test_an_order_in_a_market_with_no_terms_or_no_book_says_why(self):
         m = tracker()
