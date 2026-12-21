@@ -1,0 +1,508 @@
+"""The recorder: watch a list of markets and write down every book
+change and every trade. READ-ONLY — it subscribes to the exchange's
+market feed and reads public books; there is no code path here to an
+order, a cancel, a transfer or any account call.
+
+Runs as its own process beside the app (launcher.py starts it when
+recorder/ACTIVE ships in the image), so a fault here cannot touch the
+app and a fault in the app cannot stop the record.
+
+What it does, start to finish:
+  1. reads the market list (recorder/markets.txt on main, re-read every
+     ten minutes — editing that file on a phone changes what is watched
+     with no deploy; the copy in the image is the fallback);
+  2. opens the exchange's markets socket with the account's API key (the
+     feed requires one) and subscribes to the full book and to trades;
+  3. turns frames into lines (recorder/core.py);
+  4. every RECORDER_CHUNK_S seconds closes the file, starts the next one
+     with a checkpoint of every book, and uploads the closed file to the
+     data branch (recorder/sink.py), then writes status.json there;
+  5. every RECORDER_REST_S seconds reads one market's book over REST and
+     writes it too — an independent check that the feed's book is right.
+
+Settings (environment; every one has a default):
+  RECORDER_BRANCH       data branch                     recorder-data
+  RECORDER_CHUNK_S      seconds a file                  900
+  RECORDER_REST_S       seconds between REST checks     15   (0 = off)
+  RECORDER_DIR          write files to this folder instead of GitHub
+  RECORDER_WS_URL       the socket (tests point it at a stand-in)
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import calendar
+import json
+import os
+import re
+import signal
+import sys
+import time
+
+from .core import Recorder
+from .sink import Chunk, GitHubStore, LocalStore, Spool, iso
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+WS_URL = "wss://api.polymarket.us/v1/ws/markets"
+WS_PATH = "/v1/ws/markets"
+GATEWAY = "https://gateway.polymarket.us"
+GH_API = "https://api.github.com"
+# the exchange's own limits: 100 markets a subscription (its docs), ten
+# subscriptions a connection (found 2026-09-25, v3/ws.py). Books and
+# trades are one subscription each, so a connection carries 500 markets.
+PER_SUB = 100
+SUBS_PER_CONN = 10
+MAX_CONNS = 2
+MARKETS_REFRESH_S = 600.0
+RECONNECT_MIN_S, RECONNECT_MAX_S = 5.0, 60.0
+EARLY_CUT_BYTES = 8 * 1024 * 1024
+FIRST_STATUS_S = 60.0
+SILENT_AFTER_S = 300.0
+SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{2,150}$")
+
+
+def say(text: str) -> None:
+    print(f"recorder: {text}", flush=True)
+
+
+def auth_headers(key_id: str, secret_key: str, method: str, path: str,
+                 now_ms: int | None = None) -> dict:
+    """The exchange's request signature (same as v3/api.py): Ed25519 over
+    timestamp + method + path."""
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    timestamp = str(now_ms if now_ms is not None else int(time.time() * 1000))
+    seed = base64.b64decode(secret_key)
+    if len(seed) == 64:
+        seed = seed[:32]
+    signature = Ed25519PrivateKey.from_private_bytes(seed).sign(
+        f"{timestamp}{method}{path}".encode())
+    return {"X-PM-Access-Key": key_id, "X-PM-Timestamp": timestamp,
+            "X-PM-Signature": base64.b64encode(signature).decode()}
+
+
+def parse_markets(text: str) -> list[str]:
+    """One market a line; '#' starts a comment. Order kept, repeats and
+    anything that is not a market name dropped."""
+    out, seen = [], set()
+    for raw in (text or "").splitlines():
+        slug = raw.split("#", 1)[0].strip().lower()
+        if slug and SLUG.match(slug) and slug not in seen:
+            seen.add(slug)
+            out.append(slug)
+    return out
+
+
+def plan(slugs: list[str]) -> tuple[list[list[str]], list[str]]:
+    """Which connection carries which markets, and the markets there is
+    no room for."""
+    per_conn = PER_SUB * (SUBS_PER_CONN // 2)
+    conns = [slugs[i:i + per_conn] for i in range(0, len(slugs), per_conn)]
+    over = [s for part in conns[MAX_CONNS:] for s in part]
+    return conns[:MAX_CONNS], over
+
+
+def subscribe_messages(slugs: list[str], conn: int) -> list[dict]:
+    out = []
+    parts = [slugs[i:i + PER_SUB] for i in range(0, len(slugs), PER_SUB)]
+    for kind, typ in (("b", "SUBSCRIPTION_TYPE_MARKET_DATA"),
+                      ("t", "SUBSCRIPTION_TYPE_TRADE")):
+        for i, part in enumerate(parts):
+            out.append({"subscribe": {"requestId": f"{kind}{conn}-{i}",
+                                      "subscriptionType": typ, "marketSlugs": part}})
+    return out
+
+
+def x_ns(x: str) -> int | None:
+    """The exchange's time stamp ("2026-12-19T23:50:45.498063648Z") in
+    nanoseconds, or None."""
+    try:
+        whole, _, frac = str(x).rstrip("Z").partition(".")
+        secs = calendar.timegm(time.strptime(whole, "%Y-%m-%dT%H:%M:%S"))
+        return secs * 1_000_000_000 + (int((frac + "000000000")[:9]) if frac else 0)
+    except (ValueError, TypeError):
+        return None
+
+
+def percentile(values: list[float], q: float) -> float | None:
+    if not values:
+        return None
+    ordered = sorted(values)
+    return ordered[min(int(q * len(ordered)), len(ordered) - 1)]
+
+
+class Runner:
+    def __init__(self, env: dict | None = None, store=None):
+        env = dict(os.environ if env is None else env)
+        self.env = env
+        self.key_id = env.get("POLYMARKET_KEY_ID", "")
+        self.secret = env.get("POLYMARKET_SECRET_KEY", "")
+        self.repo = env.get("GITHUB_REPOSITORY", "wfco223/Liquidity-rewards")
+        self.token = env.get("GITHUB_TOKEN", "")
+        self.chunk_s = max(float(env.get("RECORDER_CHUNK_S", "900")), 1.0)
+        self.rest_s = float(env.get("RECORDER_REST_S", "15"))
+        self.ws_url = env.get("RECORDER_WS_URL", WS_URL)
+        self.gateway = env.get("RECORDER_GATEWAY", GATEWAY)
+        self.markets_file = env.get("RECORDER_MARKETS_FILE",
+                                    os.path.join(HERE, "markets.txt"))
+        if store is None:
+            if env.get("RECORDER_DIR") or not self.token:
+                store = LocalStore(env.get("RECORDER_DIR") or "/tmp/recorder")
+            else:
+                store = GitHubStore(self.repo, self.token,
+                                    env.get("RECORDER_BRANCH", "recorder-data"))
+        self.spool = Spool(store)
+        self.rec = Recorder()
+        self.boot = format(int(time.time()), "x")
+        self.started = time.time()
+        self.seq = 0
+        self.markets: list[str] = []
+        self.markets_from = ""
+        self.generation = 0
+        self.no_room: list[str] = []
+        self.conn_state: dict[int, dict] = {}
+        self.lags_ms: list[float] = []
+        self.rest = {"reads": 0, "same_version_equal": 0, "same_version_differ": 0,
+                     "errors": 0, "http_429": 0, "last_error": ""}
+        self.errors: list[str] = []
+        self.cuts = 0
+        # markets the exchange does not know (a refused subscription
+        # sets verify_needed; each listed market is then looked up once)
+        self.verified: set[str] = set()
+        self.bad: set[str] = set()
+        self.verify_needed = False
+        self.chunk = Chunk(self.boot, self.seq, self.started, 0)
+        self.stop = asyncio.Event()
+        self._upload_lock = asyncio.Lock()
+
+    # -- the market list -----------------------------------------------------
+
+    def _read_markets(self) -> tuple[list[str], str]:
+        if self.token and not self.env.get("RECORDER_MARKETS_LOCAL"):
+            try:
+                import requests
+                r = requests.get(
+                    f"{GH_API}/repos/{self.repo}/contents/recorder/markets.txt?ref=main",
+                    headers={"Authorization": f"Bearer {self.token}",
+                             "Accept": "application/vnd.github.raw+json"}, timeout=30)
+                if r.status_code == 200:
+                    got = parse_markets(r.text)
+                    if got:
+                        return got, "main"
+                self._err(f"market list on main: HTTP {r.status_code}")
+            except Exception as e:  # noqa: BLE001 — the shipped copy carries on
+                self._err(f"market list on main: {type(e).__name__}: {e}")
+        try:
+            with open(self.markets_file, encoding="utf-8") as f:
+                return parse_markets(f.read()), "image"
+        except OSError as e:
+            self._err(f"market list in the image: {e}")
+            return [], "none"
+
+    async def markets_loop(self) -> None:
+        while not self.stop.is_set():
+            got, where = await asyncio.to_thread(self._read_markets)
+            got = [s for s in got if s not in self.bad]
+            if got and got != self.markets:
+                was = len(self.markets)
+                self.markets, self.markets_from = got, where
+                self.rec.forget(set(got))
+                self.generation += 1
+                say(f"market list from {where}: {len(got)} markets (was {was})")
+            await self._sleep(MARKETS_REFRESH_S)
+
+    # -- the socket ----------------------------------------------------------
+
+    async def socket_loop(self, conn: int) -> None:
+        import websockets
+        try:
+            major = int(websockets.__version__.split(".")[0])
+        except (ValueError, AttributeError):
+            major = 14
+        wait = RECONNECT_MIN_S
+        state = self.conn_state.setdefault(conn, {"state": "off", "markets": 0,
+                                                  "connects": 0, "last_close": ""})
+        while not self.stop.is_set():
+            conns, self.no_room = plan(self.markets)
+            slugs = conns[conn] if conn < len(conns) else []
+            if not slugs:
+                state.update(state="idle", markets=0)
+                await self._sleep(1.0)
+                continue
+            generation = self.generation
+            why = ""
+            try:
+                kw = {"open_timeout": 15, "close_timeout": 3, "ping_interval": 20,
+                      "ping_timeout": 20, "max_size": 16 * 1024 * 1024}
+                kw["additional_headers" if major >= 14 else "extra_headers"] = (
+                    auth_headers(self.key_id, self.secret, "GET", WS_PATH))
+                async with websockets.connect(self.ws_url, **kw) as ws:
+                    for msg in subscribe_messages(slugs, conn):
+                        await ws.send(json.dumps(msg))
+                    opened = time.time()
+                    self.chunk.add(self.rec.connection_opened(time.time_ns(), conn, slugs))
+                    state.update(state="live", markets=len(slugs),
+                                 connects=state["connects"] + 1, since=iso(opened))
+                    say(f"connection {conn}: live, {len(slugs)} markets")
+                    while not self.stop.is_set():
+                        if self.generation != generation:
+                            why = "market list changed"
+                            break
+                        try:
+                            raw = await asyncio.wait_for(ws.recv(), timeout=1.0)
+                        except asyncio.TimeoutError:
+                            continue
+                        self._take(self.rec.frame(raw, time.time_ns()))
+                        if time.time() - opened > 600:
+                            wait = RECONNECT_MIN_S
+                    else:
+                        why = "stopping"
+            except Exception as e:  # noqa: BLE001 — written down, then reconnect
+                why = f"{type(e).__name__}: {e}"[:200]
+            if state["state"] == "live":
+                self.chunk.add(self.rec.connection_closed(time.time_ns(), conn, why))
+            state.update(state="reconnecting", last_close=why)
+            if self.stop.is_set():
+                break
+            if why != "market list changed":
+                say(f"connection {conn}: closed ({why}); again in {wait:.0f}s")
+                await self._sleep(wait)
+                wait = min(wait * 2, RECONNECT_MAX_S)
+
+    def _take(self, lines: list[dict]) -> None:
+        if not lines:
+            return
+        self.chunk.add(lines)
+        for line in lines:
+            if line["t"] == "e":
+                self.verify_needed = True
+                self._err(f"subscription refused: {line.get('id')} {line.get('error')}")
+            if line["t"] in ("d", "tr") and len(self.lags_ms) < 5000:
+                x = x_ns(line.get("x", ""))
+                if x is not None:
+                    self.lags_ms.append((line["r"] - x) / 1e6)
+
+    # -- markets the exchange does not know --------------------------------
+
+    def _market_exists(self, slug: str):
+        """True / False, or None when the answer could not be had."""
+        import requests
+        r = requests.get(f"{self.gateway}/v1/market/slug/{slug}", timeout=10)
+        try:
+            j = r.json()
+        except ValueError:
+            j = {}
+        if r.status_code == 200 and isinstance(j, dict) and j.get("market"):
+            return True
+        if r.status_code in (400, 404) or (isinstance(j, dict) and j.get("code") == 5):
+            return False
+        return None
+
+    async def verify_loop(self) -> None:
+        """A refused subscription takes up to 100 markets down with it.
+        When one is refused, look each listed market up once; the ones
+        the exchange does not know come off the list (and into the
+        status file), and the connection subscribes again without them."""
+        while not self.stop.is_set():
+            await self._sleep(5.0)
+            if not self.verify_needed:
+                continue
+            self.verify_needed = False
+            found = set()
+            for slug in list(self.markets):
+                if self.stop.is_set():
+                    return
+                if slug in self.verified:
+                    continue
+                try:
+                    ok = await asyncio.to_thread(self._market_exists, slug)
+                except Exception:  # noqa: BLE001 — asked again after the next refusal
+                    ok = None
+                if ok:
+                    self.verified.add(slug)
+                elif ok is False:
+                    found.add(slug)
+                await self._sleep(0.5)
+            if found:
+                self.bad |= found
+                self.markets = [s for s in self.markets if s not in self.bad]
+                self.rec.forget(set(self.markets))
+                self.generation += 1
+                self._err(f"{len(found)} listed markets are unknown to the exchange "
+                          f"and were dropped: {', '.join(sorted(found)[:8])}")
+
+    # -- the REST check ------------------------------------------------------
+
+    def _rest_read(self, slug: str):
+        import requests
+        r = requests.get(f"{self.gateway}/v1/markets/{slug}/book",
+                         params={"depth": 50}, timeout=10)
+        if r.status_code == 429:
+            raw = str(r.headers.get("Retry-After") or "")
+            return None, max(float(raw) if raw.replace(".", "", 1).isdigit() else 0.0, 60.0)
+        if r.status_code >= 400:
+            raise RuntimeError(f"HTTP {r.status_code}")
+        j = r.json()
+        return (j.get("marketData") or j.get("book") or j), 0.0
+
+    async def rest_loop(self) -> None:
+        if self.rest_s <= 0:
+            return
+        i = 0
+        await self._sleep(30.0)
+        while not self.stop.is_set():
+            hold = self.rest_s
+            if self.markets:
+                slug = self.markets[i % len(self.markets)]
+                i += 1
+                try:
+                    md, wait = await asyncio.to_thread(self._rest_read, slug)
+                    if md is None:
+                        self.rest["http_429"] += 1
+                        hold = max(hold, wait)
+                    elif isinstance(md, dict):
+                        lines = self.rec.rest_book(slug, md, time.time_ns())
+                        self.chunk.add(lines)
+                        self.rest["reads"] += 1
+                        same = lines[0].get("same")
+                        if same is not None:
+                            self.rest["same_version_equal" if same
+                                      else "same_version_differ"] += 1
+                except Exception as e:  # noqa: BLE001 — a check, never a dependency
+                    self.rest["errors"] += 1
+                    self.rest["last_error"] = f"{slug}: {type(e).__name__}: {e}"[:160]
+            await self._sleep(hold)
+
+    # -- files ---------------------------------------------------------------
+
+    def cut(self) -> None:
+        """Close the file being written and start the next, which opens
+        with every book as it stands. No await in here: nothing can
+        arrive between the trailer and the checkpoint."""
+        now = time.time()
+        path, data = self.chunk.cut(now, dict(self.rec.counts))
+        self.spool.add(path, data)
+        self.cuts += 1
+        self.seq += 1
+        self.rec.new_file()
+        self.chunk = Chunk(self.boot, self.seq, now, len(self.markets))
+        self.chunk.add(self.rec.checkpoint(time.time_ns()))
+
+    async def upload(self) -> None:
+        async with self._upload_lock:
+            sent = await asyncio.to_thread(self.spool.drain)
+            if self.spool.waiting:
+                self._err(f"upload: {self.spool.last_error}")
+            status = self.status()
+            self.lags_ms = []
+            try:
+                await asyncio.to_thread(self.spool.store.put_status, status)
+            except Exception as e:  # noqa: BLE001
+                self._err(f"status: {type(e).__name__}: {e}")
+            say(f"files up {sent}, waiting {len(self.spool.waiting)}; "
+                f"lines {self.rec.n}, trades {self.rec.counts['trades']}")
+
+    async def file_loop(self) -> None:
+        first_status = self.started + FIRST_STATUS_S
+        while not self.stop.is_set():
+            now = time.time()
+            boundary = (int(now // self.chunk_s) + 1) * self.chunk_s
+            while not self.stop.is_set() and time.time() < boundary:
+                if self.chunk.raw_bytes > EARLY_CUT_BYTES:
+                    break
+                if first_status and time.time() >= first_status:
+                    first_status = 0.0
+                    await self.upload()
+                await self._sleep(min(1.0, max(boundary - time.time(), 0.05)))
+            if self.stop.is_set():
+                break
+            self.cut()
+            await self.upload()
+
+    # -- the report ----------------------------------------------------------
+
+    def status(self) -> dict:
+        now = time.time()
+        now_ns = time.time_ns()
+        heard = self.rec.heard
+        silent = [s for s in self.markets
+                  if s not in heard and now - self.started > SILENT_AFTER_S]
+        p50, p95 = percentile(self.lags_ms, 0.5), percentile(self.lags_ms, 0.95)
+        return {
+            "written": iso(now), "boot": self.boot, "started": iso(self.started),
+            "uptime_hours": round((now - self.started) / 3600, 2),
+            "read_only": True,
+            "markets": {"listed": len(self.markets), "from": self.markets_from,
+                        "heard": sum(1 for s in self.markets if s in heard),
+                        "silent": len(silent), "silent_sample": silent[:20],
+                        "no_room": len(self.no_room),
+                        "unknown_to_exchange": sorted(self.bad)[:50]},
+            "connections": {str(k): v for k, v in sorted(self.conn_state.items())},
+            "counts": dict(self.rec.counts), "lines": self.rec.n,
+            "files_cut": self.cuts,
+            "last_frame_age_s": (round((now_ns - max(heard.values())) / 1e9, 1)
+                                 if heard else None),
+            # this machine's clock minus the exchange's stamp, on changes and trades
+            "lag_ms": {"samples": len(self.lags_ms),
+                       "p50": None if p50 is None else round(p50, 1),
+                       "p95": None if p95 is None else round(p95, 1)},
+            "trade_check": self.rec.tally.report(),
+            "rest_check": dict(self.rest),
+            "files": self.spool.report(),
+            "errors": self.errors[-10:],
+        }
+
+    def _err(self, text: str) -> None:
+        self.errors.append(f"{iso(time.time())} {text}"[:240])
+        del self.errors[:-50]
+        say(text)
+
+    async def _sleep(self, seconds: float) -> None:
+        try:
+            await asyncio.wait_for(self.stop.wait(), timeout=max(seconds, 0.0))
+        except asyncio.TimeoutError:
+            pass
+
+    # -- run -----------------------------------------------------------------
+
+    async def run(self) -> None:
+        say(f"starting — read-only; files to {self.spool.store.note}; "
+            f"a file every {self.chunk_s:.0f}s")
+        tasks = [asyncio.create_task(self.markets_loop()),
+                 asyncio.create_task(self.file_loop()),
+                 asyncio.create_task(self.rest_loop()),
+                 asyncio.create_task(self.verify_loop())]
+        tasks += [asyncio.create_task(self.socket_loop(i)) for i in range(MAX_CONNS)]
+        await self.stop.wait()
+        await asyncio.wait(tasks, timeout=8)
+        for t in tasks:
+            t.cancel()
+        self.cut()
+        try:
+            await asyncio.wait_for(self.upload(), timeout=30)
+        except asyncio.TimeoutError:
+            say("stop: the last upload did not finish in 30s")
+        say("stopped")
+
+
+def main() -> int:
+    runner_env = os.environ
+    if not (runner_env.get("POLYMARKET_KEY_ID") and runner_env.get("POLYMARKET_SECRET_KEY")):
+        say("exchange keys not set — nothing to do")
+        # stay up quietly: an exit would have the launcher restart this forever
+        while True:
+            time.sleep(3600)
+
+    async def go() -> None:
+        runner = Runner()
+        loop = asyncio.get_running_loop()
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            loop.add_signal_handler(sig, runner.stop.set)
+        await runner.run()
+
+    asyncio.run(go())
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

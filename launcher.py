@@ -62,7 +62,26 @@ def children() -> dict[str, list[str]]:
         procs["lite"] = [sys.executable, "-u", "-m", "lite.main"]
     else:
         procs["3.0"] = [sys.executable, "-u", "-m", "v3.main"]
+    if recorder_wanted():
+        # the market recorder (owner, 2026-12-20): its own process, so a
+        # fault in it cannot touch the app. READ-ONLY — it has no code
+        # path to an order (recorder/main.py)
+        print("launcher: the recorder — read-only market data", flush=True)
+        procs["recorder"] = [sys.executable, "-u", "-m", "recorder.main"]
     return procs
+
+
+def recorder_wanted() -> bool:
+    """RECORDER=1|0 in the environment wins; otherwise the recorder runs
+    when the marker file recorder/ACTIVE ships in the image. Either way
+    it needs the exchange keys (the market feed requires one). Turning
+    it off is deleting that one file on main and deploying."""
+    want = os.environ.get("RECORDER", "").strip()
+    if want == "0":
+        return False
+    if not (os.environ.get("POLYMARKET_KEY_ID") and os.environ.get("POLYMARKET_SECRET_KEY")):
+        return False
+    return want == "1" or os.path.exists(os.path.join(HERE, "recorder", "ACTIVE"))
 
 
 def app_choice() -> str:

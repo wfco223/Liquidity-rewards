@@ -1,0 +1,59 @@
+# The recorder
+
+Watches a list of markets and writes down every book change and every
+trade. It is **read-only**: it subscribes to the exchange's market feed
+and reads public books. It has no code path to an order, a cancel or any
+account call.
+
+## Where things are
+
+| What | Where |
+|---|---|
+| The watch list | `recorder/markets.txt` on `main`. Edit it on a phone; the recorder re-reads it every ten minutes. No deploy. |
+| The data | branch `recorder-data`, `rec/<date>/<time>-<boot>-<number>.jsonl.gz`, one file every 15 minutes |
+| Its health | `status.json` on branch `recorder-data`, rewritten with every file |
+| On / off | the file `recorder/ACTIVE` (delete it and deploy to stop), or `RECORDER=0` in the app's settings |
+
+## Reading status.json
+
+- `markets.heard` of `markets.listed`: how many markets have sent a book.
+- `markets.unknown_to_exchange`: names on the list the exchange does not
+  know. They were dropped; fix or remove them in `markets.txt`.
+- `connections`: `live` is good. `connects` above 1 means the socket
+  dropped and came back; each drop is a hole in the record, marked in
+  the data.
+- `lag_ms`: this machine's clock minus the exchange's time stamp.
+- `trade_check`: shares traded, counted from the trade feed and from the
+  book's own running total. `differ` should be 0.
+- `rest_check`: books read over REST and compared with the feed.
+  `same_version_differ` should be 0.
+- `files.files_waiting`: files not yet uploaded. `files_lost` should be 0.
+
+## The file format
+
+One JSON object a line (`recorder/core.py` has the full list):
+
+- `h` header, `z` trailer.
+- `f` a whole book: `b` bids and `a` asks as `[price, size]`, best first.
+  Each file starts with one `f` for every market (`"k":1`), so any file
+  can be read alone.
+- `d` a change: only the levels that differ from the book before it. A
+  size of `"0"` means the level left the book.
+- `tr` a trade: `p` price, `q` size, `mk`/`tk` the maker's and taker's
+  side and intent.
+- `rf` a book read over REST.
+- `c` the connection opened or closed.
+- `r` is when the line reached this machine (nanoseconds); `x` is the
+  exchange's own time. Prices and sizes are the exchange's own decimals
+  as text.
+
+`python -m recorder.replay FILES...` rebuilds the books and prints a
+summary for each market.
+
+## Limits
+
+- The feed gives the total size at each price, not single orders.
+- If the app restarts, the minutes since the last file are lost (at most
+  one file's worth; a normal stop uploads first).
+- The exchange allows 100 markets a subscription and ten subscriptions a
+  connection, so 500 markets a connection; the recorder opens two.

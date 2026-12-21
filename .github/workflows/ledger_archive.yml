@@ -14,6 +14,7 @@ name: Ledger archive
 # session that built it can push but cannot dispatch. Every run writes a
 # new folder; none rewrites an old one.
 # The commit step refuses anything but additions inside the new folder.
+# 2026-11-26: touched to start a run (owner approved; rewards check for Nov 12-26).
 
 on:
   push:
