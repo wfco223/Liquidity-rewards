@@ -66,10 +66,31 @@ DAYS_KEEP = 21
 
 
 def num(v) -> float:
-    try:
-        return float(v)
-    except (TypeError, ValueError):
+    """A number as the exchange sends it: a plain number, a string, or a
+    small record ({"value": "0.03", "currency": "USD"}, or units and
+    nanos). The same reading as v3/programs.to_num, which the older app
+    uses on the real open list. 2026-12-21: this read plain numbers
+    only, the price of an order came as a record, and every order showed
+    a price of 0 and "earns nothing"."""
+    if isinstance(v, bool) or v is None:
         return 0.0
+    if isinstance(v, (int, float)):
+        return float(v)
+    if isinstance(v, str):
+        try:
+            return float(v)
+        except ValueError:
+            return 0.0
+    if isinstance(v, dict):
+        if "units" in v or "nanos" in v:
+            return num(v.get("units")) + num(v.get("nanos")) / 1e9
+        for key in ("value", "amount", "px", "price", "qty", "quantity", "decimal"):
+            if key in v:
+                return num(v[key])
+    return 0.0
+
+
+NO_PRICE = "the price of this order was not read - not scored"
 
 
 def order_of(o: dict) -> dict | None:
@@ -256,6 +277,12 @@ class Mine:
                 rec.update(est_day=0.0, share=0.0, pays=False, why=why)
             return
         tick = self.live.tick.get(slug, 0.01)
+        # an order whose price was not read is never scored: a price of 0
+        # would put it behind every other order and call that a result
+        for rec in recs:
+            if not 0 < rec["price"] < 1:
+                rec.update(est_day=0.0, share=0.0, pays=False, why=NO_PRICE)
+        recs = [rec for rec in recs if 0 < rec["price"] < 1]
         got = own_estimates(self.live.books.bids[slug], self.live.books.asks.get(slug) or {},
                             tick, term, recs)
         for rec, g in zip(recs, got):
