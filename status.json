@@ -1,8 +1,8 @@
 {
- "written": "2026-12-21T23:15:01Z",
+ "written": "2026-12-21T23:30:01Z",
  "boot": "6b29aad1",
  "started": "2026-12-21T22:40:17Z",
- "uptime_hours": 0.58,
+ "uptime_hours": 0.83,
  "read_only": true,
  "markets": {
   "listed": 162,
@@ -17,9 +17,9 @@
   "0": {
    "state": "live",
    "markets": 162,
-   "connects": 1,
-   "last_close": "",
-   "since": "2026-12-21T22:40:18Z"
+   "connects": 2,
+   "last_close": "ConnectionClosedOK: received 1001 (going away) max connection age; then sent 1001 (going away) max connection age",
+   "since": "2026-12-21T23:27:14Z"
   },
   "1": {
    "state": "idle",
@@ -29,53 +29,37 @@
   }
  },
  "counts": {
-  "frames": 25362,
-  "books_same": 1788,
-  "books_full": 162,
-  "books_changed": 23394,
-  "trades": 18,
+  "frames": 36743,
+  "books_same": 2486,
+  "books_full": 324,
+  "books_changed": 33881,
+  "trades": 52,
   "unknown": 0,
   "refused": 0,
   "bad": 0
  },
- "lines": 24198,
- "files_cut": 3,
+ "lines": 35105,
+ "files_cut": 4,
  "last_frame_age_s": 0.1,
  "lag_ms": {
   "samples": 5000,
-  "p50": 76.6,
+  "p50": 77.8,
   "p95": 127.8
  },
  "trade_check": {
-  "markets_with_trades": 11,
-  "agree": 6,
-  "differ": 5,
+  "markets_with_trades": 1,
+  "agree": 0,
+  "differ": 1,
   "differ_sample": {
-   "ewc-usp-2028-11-07-micoba": [
-    "0",
-    "90499.00"
-   ],
-   "paccc-usho-general-2028-11-07-rep": [
-    "0",
-    "1200.00"
-   ],
-   "pvwc-usp-fl-2028-11-07-rep": [
-    "0",
-    "1767.00"
-   ],
-   "pvwc-usp-md-2028-11-07-dem": [
-    "0",
-    "3215.00"
-   ],
-   "pvwc-usp-wa-2028-11-07-dem": [
-    "0",
-    "2672.00"
+   "ewc-usp-2028-11-07-jonoss": [
+    "49.07",
+    "98.03"
    ]
   }
  },
  "rest_check": {
-  "reads": 137,
-  "same_version_equal": 136,
+  "reads": 197,
+  "same_version_equal": 194,
   "same_version_differ": 0,
   "errors": 0,
   "http_429": 0,
@@ -83,13 +67,13 @@
  },
  "files": {
   "store": "wfco223/Liquidity-rewards branch recorder-data",
-  "files_uploaded": 3,
-  "bytes_uploaded": 706041,
+  "files_uploaded": 4,
+  "bytes_uploaded": 1037495,
   "files_waiting": 0,
   "bytes_waiting": 0,
   "files_lost": 0,
   "lost_sample": [],
-  "last_file": "rec/2026-12-21/20261221T230000Z-6b29aad1-00002.jsonl.gz",
+  "last_file": "rec/2026-12-21/20261221T231500Z-6b29aad1-00003.jsonl.gz",
   "last_error": ""
  },
  "errors": []
