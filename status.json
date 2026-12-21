@@ -1,8 +1,8 @@
 {
- "written": "2026-12-21T19:15:01Z",
+ "written": "2026-12-21T19:30:02Z",
  "boot": "6b2959d9",
  "started": "2026-12-21T16:54:49Z",
- "uptime_hours": 2.34,
+ "uptime_hours": 2.59,
  "read_only": true,
  "markets": {
   "listed": 162,
@@ -17,9 +17,9 @@
   "0": {
    "state": "live",
    "markets": 162,
-   "connects": 3,
-   "last_close": "ConnectionClosedOK: received 1001 (going away) server shutting down; then sent 1001 (going away) server shutting down",
-   "since": "2026-12-21T18:22:01Z"
+   "connects": 4,
+   "last_close": "ConnectionClosedOK: received 1001 (going away) max connection age; then sent 1001 (going away) max connection age",
+   "since": "2026-12-21T19:20:37Z"
   },
   "1": {
    "state": "idle",
@@ -29,32 +29,32 @@
   }
  },
  "counts": {
-  "frames": 95553,
-  "books_same": 2986,
-  "books_full": 486,
-  "books_changed": 92016,
-  "trades": 65,
+  "frames": 105846,
+  "books_same": 3314,
+  "books_full": 648,
+  "books_changed": 101808,
+  "trades": 76,
   "unknown": 0,
   "refused": 0,
   "bad": 0
  },
- "lines": 94746,
- "files_cut": 10,
- "last_frame_age_s": 0.2,
+ "lines": 104934,
+ "files_cut": 11,
+ "last_frame_age_s": 0.3,
  "lag_ms": {
   "samples": 5000,
-  "p50": 107.6,
-  "p95": 156.3
+  "p50": 115.0,
+  "p95": 172.3
  },
  "trade_check": {
-  "markets_with_trades": 9,
-  "agree": 9,
+  "markets_with_trades": 2,
+  "agree": 2,
   "differ": 0,
   "differ_sample": {}
  },
  "rest_check": {
-  "reads": 554,
-  "same_version_equal": 543,
+  "reads": 613,
+  "same_version_equal": 602,
   "same_version_differ": 0,
   "errors": 0,
   "http_429": 0,
@@ -62,13 +62,13 @@
  },
  "files": {
   "store": "wfco223/Liquidity-rewards branch recorder-data",
-  "files_uploaded": 10,
-  "bytes_uploaded": 2799300,
+  "files_uploaded": 11,
+  "bytes_uploaded": 3112939,
   "files_waiting": 0,
   "bytes_waiting": 0,
   "files_lost": 0,
   "lost_sample": [],
-  "last_file": "rec/2026-12-21/20261221T190000Z-6b2959d9-00009.jsonl.gz",
+  "last_file": "rec/2026-12-21/20261221T191500Z-6b2959d9-00010.jsonl.gz",
   "last_error": ""
  },
  "errors": []
