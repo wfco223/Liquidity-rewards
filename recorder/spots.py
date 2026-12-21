@@ -1,0 +1,260 @@
+"""Where an order would earn: the reward arithmetic on the live books.
+
+Pure functions and one small history keeper. READ-ONLY: nothing here
+places, moves or cancels anything; it only does sums on books the
+recorder already holds.
+
+The exchange's rules, as its program document states them (read
+2026-12-19; the same arithmetic as v3/scoring.py, which was checked
+against a month of payouts):
+
+  * an order's score is its size x discountFactor ^ (ticks from the
+    best price on its side);
+  * walk out from the best price adding size until the Target Size is
+    reached: that is the window. Orders past it score nothing. The
+    level where the walk ends counts whole (the "level reading" v3
+    acts on);
+  * you are paid your score over the sum of the scores in the window,
+    times the side's pool;
+  * where the program has a Max Spread, a second pays only if BOTH
+    sides hold the Target Size within Max Spread of the midpoint. An
+    order farther than that from the midpoint neither scores nor
+    counts.
+
+The estimate is that arithmetic on the book as it stands now, for one
+new order that JOINS the best price (it never improves on it), and
+nothing else: no correction factor. It is what the order would earn in
+a day if the book stood still all day, which it does not.
+"""
+
+from __future__ import annotations
+
+import collections
+
+EPS = 1e-9
+HIST_KEEP_MS = 6 * 3600 * 1000
+HIST_MAX = 4000
+STABLE_RANGE_C = 1.0          # the midpoint moved 1c or less in the window
+STABLE_MOVES = 4              # and a best price changed 4 times or fewer
+
+
+def levels_of(side: dict, best_high: bool) -> list[tuple[float, float]]:
+    """{price text: size text} -> [(price, size)] best first."""
+    out = []
+    for p, q in (side or {}).items():
+        try:
+            out.append((float(p), float(q)))
+        except (TypeError, ValueError):
+            continue
+    out.sort(key=lambda x: -x[0] if best_high else x[0])
+    return [x for x in out if x[1] > 0]
+
+
+def in_band(levels, mid: float, max_spread: float):
+    if not max_spread:
+        return list(levels)
+    return [(p, q) for p, q in levels if abs(p - mid) <= max_spread + EPS]
+
+
+def join_share(levels, buy: bool, price: float, qty: float, tick: float, df: float,
+               target: float) -> float:
+    """Our share of the side's pool for `qty` more at `price`, merged
+    into `levels` (that side's levels; `buy` says a higher price is the
+    better one). 0 when the side stays under the Target Size or our
+    level is past the window."""
+    if qty <= 0:
+        return 0.0
+    merged = [(p, q) for p, q in levels if abs(p - price) >= tick / 2]
+    here = sum(q for p, q in levels if abs(p - price) < tick / 2)
+    merged.append((price, here + qty))
+    merged.sort(key=lambda x: -x[0] if buy else x[0])
+    if target and sum(q for _p, q in merged) < target - EPS:
+        return 0.0
+    best = merged[0][0]
+    cum, denom, mine = 0.0, 0.0, 0.0
+    for p, q in merged:
+        ticks = round(abs(best - p) / tick)
+        w = df ** ticks
+        denom += q * w
+        if abs(p - price) < tick / 2:
+            mine = qty * w
+        cum += q
+        if target and cum >= target - EPS:
+            break
+    return mine / denom if denom else 0.0
+
+
+def market_spots(bids: dict, asks: dict, tick: float, term: dict, stake_usd: float) -> dict:
+    """Both sides of one market for one order of `stake_usd` collateral.
+
+    Each side: the price it would join, the shares and dollars, whether
+    the market pays now, what the side is short of, our share and the
+    estimate a day. `kind`:
+      "pays"   both sides hold the Target Size inside the band now;
+      "wall"   this side is short and the other is not: an order of at
+               least `gap` shares here would make the market pay;
+      "other"  the OTHER side is short: an order here earns nothing
+               until someone fills that side;
+      "both"   both sides are short;
+      "empty"  a side has no order at all (no midpoint, nothing pays).
+    """
+    b, a = levels_of(bids, True), levels_of(asks, False)
+    target, df, ms = term["target"], term["df"], term.get("max_spread") or 0.0
+    side_pool = term.get("side_pool") or 0.0
+    out = {"mid": None, "spread_c": None, "sides": {}}
+    if not b or not a:
+        for name in ("bid", "ask"):
+            out["sides"][name] = {"kind": "empty", "est_day": 0.0, "share": 0.0}
+        return out
+    mid = (b[0][0] + a[0][0]) / 2
+    out["mid"], out["spread_c"] = mid, round((a[0][0] - b[0][0]) * 100, 4)
+    band = {"bid": in_band(b, mid, ms), "ask": in_band(a, mid, ms)}
+    have = {k: sum(q for _p, q in v) for k, v in band.items()}
+    for name, other in (("bid", "ask"), ("ask", "bid")):
+        lv = band[name]
+        price = (b if name == "bid" else a)[0][0]
+        col = price if name == "bid" else 1.0 - price
+        col = max(col, tick)
+        qty = stake_usd / col
+        gap = max(target - have[name], 0.0)
+        other_gap = max(target - have[other], 0.0)
+        row = {"price": price, "collateral_per_share": col, "have": have[name], "gap": gap,
+               "other_have": have[other],
+               "ahead": lv[0][1] if lv and abs(lv[0][0] - price) < tick / 2 else 0.0,
+               "levels": len(lv)}
+        if not lv:
+            # the best price itself is outside the band: the spread is
+            # wider than twice the Max Spread
+            row.update(kind="both" if other_gap else "wall", qty=max(qty, gap), share=0.0,
+                       est_day=0.0, wide=True)
+            row["cost"] = row["qty"] * col
+            out["sides"][name] = row
+            continue
+        if gap <= EPS and other_gap <= EPS:
+            kind, use = "pays", qty
+        elif gap > EPS and other_gap <= EPS:
+            kind, use = "wall", max(qty, gap)
+        elif gap <= EPS:
+            kind, use = "other", qty
+        else:
+            kind, use = "both", max(qty, gap)
+        share = join_share(lv, name == "bid", price, use, tick, df, target)
+        earns = kind in ("pays", "wall")
+        row.update(kind=kind, qty=use, cost=use * col, share=share if earns else 0.0,
+                   share_if_other_fills=share,
+                   est_day=share * side_pool if earns else 0.0,
+                   need_usd=gap * col if gap > EPS else 0.0)
+        row["pct_day"] = (row["est_day"] / row["cost"] * 100) if row["cost"] else 0.0
+        out["sides"][name] = row
+    return out
+
+
+class History:
+    """Best prices and trades of the last hours, for 'how stable'."""
+
+    def __init__(self):
+        self.touch: dict[str, collections.deque] = {}
+        self.trades: dict[str, collections.deque] = {}
+        self.first_ms: dict[str, int] = {}
+
+    def see_touch(self, slug: str, ms: int, bid, ask) -> None:
+        d = self.touch.get(slug)
+        if d is None:
+            d = self.touch[slug] = collections.deque(maxlen=HIST_MAX)
+            self.first_ms.setdefault(slug, ms)
+        try:
+            pair = (None if bid is None else float(bid), None if ask is None else float(ask))
+        except (TypeError, ValueError):
+            return
+        if d and (d[-1][1], d[-1][2]) == pair:
+            return
+        d.append((ms, pair[0], pair[1]))
+        while len(d) > 1 and d[1][0] < ms - HIST_KEEP_MS:
+            d.popleft()            # keep one before the horizon: the state it opened with
+
+    def see_trade(self, slug: str, ms: int, side: str, qty) -> None:
+        d = self.trades.get(slug)
+        if d is None:
+            d = self.trades[slug] = collections.deque(maxlen=HIST_MAX)
+            self.first_ms.setdefault(slug, ms)
+        try:
+            d.append((ms, side, float(qty)))
+        except (TypeError, ValueError):
+            return
+        while d and d[0][0] < ms - HIST_KEEP_MS:
+            d.popleft()
+
+    def forget(self, keep: set[str]) -> None:
+        for store in (self.touch, self.trades, self.first_ms):
+            for slug in [s for s in store if s not in keep]:
+                del store[slug]
+
+    def metrics(self, slug: str, now_ms: int, window_ms: int) -> dict:
+        """Over the last `window_ms` (or since the first sight, when
+        shorter): how far the midpoint ranged (cents), how many times a
+        best price changed, and the shares takers sold and bought."""
+        start = now_ms - window_ms
+        first = self.first_ms.get(slug, now_ms)
+        mids, moves_bid, moves_ask = [], 0, 0
+        prev = None
+        for ms, bid, ask in self.touch.get(slug, ()):
+            if ms > now_ms:
+                break
+            if ms >= start and prev is not None:
+                if bid != prev[0]:
+                    moves_bid += 1
+                if ask != prev[1]:
+                    moves_ask += 1
+            if bid is not None and ask is not None:
+                if ms >= start:
+                    mids.append((bid + ask) / 2)
+                else:
+                    mids = [(bid + ask) / 2]          # the state the window opened with
+            prev = (bid, ask)
+        recent = [(side, q) for ms, side, q in self.trades.get(slug, ()) if start <= ms <= now_ms]
+        sold = sum(q for side, q in recent if side == "sell")
+        bought = sum(q for side, q in recent if side == "buy")
+        n = len(recent)
+        rng = (max(mids) - min(mids)) * 100 if mids else 0.0
+        seen_min = max(min(now_ms - first, window_ms), 0) / 60000.0
+        return {"range_c": round(rng, 4), "moves_bid": moves_bid, "moves_ask": moves_ask,
+                "sold": sold, "bought": bought, "trades": n, "seen_min": round(seen_min, 1),
+                "stable": rng <= STABLE_RANGE_C + EPS and max(moves_bid, moves_ask) <= STABLE_MOVES}
+
+
+def rows(live, terms, stake_usd: float, window_min: float, now_ms: int) -> list[dict]:
+    """One row for each side of each watched market that has terms."""
+    from .live import label
+    out = []
+    window_ms = int(window_min * 60000)
+    for slug, term in terms.by_slug.items():
+        if slug not in live.books.bids:
+            continue
+        tick = live.tick.get(slug, 0.01)
+        m = market_spots(live.books.bids[slug], live.books.asks.get(slug) or {}, tick, term,
+                         stake_usd)
+        h = live.hist.metrics(slug, now_ms, window_ms)
+        group, name = label(slug)
+        for side, r in m["sides"].items():
+            if r["kind"] == "empty":
+                continue
+            out.append({
+                "s": slug, "group": group, "name": name, "side": side, "kind": r["kind"],
+                "price": r["price"], "qty": round(r["qty"], 2), "cost": round(r["cost"], 2),
+                "share": round(r["share"], 5),
+                "share_if_other_fills": round(r.get("share_if_other_fills", 0.0), 5),
+                "est_day": round(r["est_day"], 4), "pct_day": round(r.get("pct_day", 0.0), 4),
+                "gap": round(r["gap"], 2), "need_usd": round(r.get("need_usd", 0.0), 2),
+                "have": round(r["have"], 2), "other_have": round(r["other_have"], 2),
+                "ahead": round(r["ahead"], 2),
+                "wide": bool(r.get("wide")),
+                "mid": m["mid"], "spread_c": m["spread_c"], "tick": tick,
+                "pid": term["pid"], "pool": term["pool"], "event_n": term.get("event_n", 1),
+                "side_pool": round(term.get("side_pool", 0.0), 4), "target": term["target"],
+                "df": term["df"], "max_spread": term.get("max_spread") or 0.0,
+                "range_c": h["range_c"], "moves": h["moves_bid"] if side == "bid" else h["moves_ask"],
+                # what takers did AGAINST this side: sells hit bids, buys lift asks
+                "flow": round(h["sold"] if side == "bid" else h["bought"], 2),
+                "trades": h["trades"], "seen_min": h["seen_min"], "stable": h["stable"],
+            })
+    return out

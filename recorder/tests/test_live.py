@@ -274,7 +274,7 @@ class EndToEnd(unittest.IsolatedAsyncioTestCase):
                    "RECORDER_DIR": os.path.join(tmp, "out"), "RECORDER_CHUNK_S": "1",
                    "RECORDER_REST_S": "0", "RECORDER_WS_URL": f"ws://127.0.0.1:{port}",
                    "RECORDER_MARKETS_FILE": os.path.join(tmp, "markets.txt"),
-                   "RECORDER_HTTP_PORT": str(free)}
+                   "RECORDER_HTTP_PORT": str(free), "RECORDER_TERMS": "0"}
             with mock.patch.object(main, "RECONNECT_MIN_S", 0.2), \
                     mock.patch.object(main, "FIRST_STATUS_S", 0.5), \
                     mock.patch.object(main, "say", lambda text: None):

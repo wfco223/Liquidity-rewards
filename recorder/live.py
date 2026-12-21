@@ -8,6 +8,7 @@ answers three GETs on a port of its own:
     /                    the page (recorder/live.html)
     /live/data.json      what changed since the version the page holds
     /live/book.json?s=   one market's book, best levels first
+    /live/spots.json     where an order would earn (recorder/spots.py)
     /health              "ok" (the platform's health check)
 
 The page asks once a second. Each answer carries a version number; the
@@ -36,6 +37,7 @@ from decimal import Decimal
 from urllib.parse import parse_qs, urlparse
 
 from .replay import Books
+from .spots import History
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{2,150}$")
@@ -102,6 +104,10 @@ class Live:
         self.trades: collections.deque = collections.deque(maxlen=TRADES_KEEP)
         self.changes = 0
         self.trade_n = 0
+        # for "where to rest" (recorder/spots.py): the best prices and
+        # trades of the last hours, and each market's price step
+        self.hist = History()
+        self.tick: dict[str, float] = {}
         self._rate: collections.deque = collections.deque()     # [second, changes]
 
     def _row(self, slug: str) -> dict:
@@ -126,9 +132,10 @@ class Live:
                 row["last_ms"] = ms
                 row["last_trade"] = [line.get("p"), line.get("q")]
                 taker = line.get("tk") or ["", ""]
+                side = str(taker[0] if taker else "").lower()
                 self.trades.append({"v": self.v, "ms": ms, "s": slug, "p": line.get("p"),
-                                    "q": line.get("q"),
-                                    "side": str(taker[0] if taker else "").lower()})
+                                    "q": line.get("q"), "side": side})
+                self.hist.see_trade(slug, ms, side, line.get("q"))
                 continue
             before = self.books.best(slug) if slug in self.books.bids else None
             if self.books.apply(line) is None:
@@ -137,6 +144,13 @@ class Live:
             self.v += 1
             row["v"] = self.v
             row["last_ms"] = ms
+            # a price with a third decimal means the market's step is 0.1c
+            if self.tick.get(slug) != 0.001:
+                fine = any("." in str(p) and len(str(p).split(".", 1)[1]) >= 3
+                           for key in ("b", "a") for p, _q in line.get(key, []))
+                self.tick[slug] = 0.001 if fine else self.tick.get(slug, 0.01)
+            now_best = self.books.best(slug)
+            self.hist.see_touch(slug, ms, now_best[0][0], now_best[1][0])
             if t == "d":
                 row["changes"] += 1
                 self.changes += 1
@@ -158,6 +172,8 @@ class Live:
             self.books.bids.pop(slug, None)
             self.books.asks.pop(slug, None)
             self.books.stats.pop(slug, None)
+            self.tick.pop(slug, None)
+        self.hist.forget(keep)
 
     def changes_per_min(self, now: float | None = None) -> int:
         sec = int(now if now is not None else time.time())
@@ -222,9 +238,11 @@ class Server:
     """A small HTTP server on the recorder's own event loop: GET only,
     four paths, one answer a connection."""
 
-    def __init__(self, live: Live, status=None, password: str = "", note: str = ""):
+    def __init__(self, live: Live, status=None, password: str = "", note: str = "",
+                 spots=None):
         self.live = live
         self.status = status or (lambda: {})
+        self.spots = spots
         self.password = password
         self.note = note
         self.page = page_text().encode()
@@ -290,7 +308,7 @@ class Server:
             return 200, b"ok", "text/plain", False
         if path in ("/", "/live", "/index.html"):
             return 200, self.page, "text/html; charset=utf-8", gz_ok
-        if path in ("/live/data.json", "/live/book.json"):
+        if path in ("/live/data.json", "/live/book.json", "/live/spots.json"):
             if not allowed(headers, query, self.password):
                 return 401, b'{"ok":false,"note":"key"}', "application/json", False
             if path == "/live/book.json":
@@ -298,6 +316,17 @@ class Server:
                 got = self.live.book(slug) if SLUG.match(slug) else None
                 if got is None:
                     return 404, b'{"ok":false,"note":"no such market"}', "application/json", False
+                return 200, json.dumps(got, separators=(",", ":")).encode(), "application/json", gz_ok
+            if path == "/live/spots.json":
+                def number(name: str, default: float, low: float, high: float) -> float:
+                    try:
+                        return min(max(float((query.get(name) or [""])[0]), low), high)
+                    except ValueError:
+                        return default
+                if self.spots is None:
+                    return 404, b'{"ok":false,"note":"not on"}', "application/json", False
+                got = self.spots(number("stake", 100.0, 1.0, 100000.0),
+                                 number("window", 60.0, 5.0, 360.0))
                 return 200, json.dumps(got, separators=(",", ":")).encode(), "application/json", gz_ok
             raw = (query.get("since") or [""])[0]
             since = int(raw) if raw.isdigit() else None
