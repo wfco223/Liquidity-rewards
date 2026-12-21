@@ -28,6 +28,26 @@ It is read-only, like the rest: GET only, no account data.
 - The page is built from the same lines that go into the files, so the
   page and the record cannot disagree.
 
+### The "Where to rest" tab
+
+For each side of each watched market that has a reward program, the tab
+shows what one new order would earn a day if it joined the best price and
+the book stood still (`recorder/spots.py`; the same arithmetic as
+`v3/scoring.py`, and a test holds the two together).
+
+- The reward terms come from the exchange's public incentives list
+  (`recorder/terms.py`), read every 30 minutes. The pool is the event's:
+  pool ÷ markets in the event ÷ 2 sides.
+- "Pays now": both sides hold the Target Size within the Max Spread of
+  the midpoint. "One side is short": an order of at least the shortfall
+  on that side would make the market pay.
+- "Stable": over the last 60 minutes the midpoint moved 1¢ or less and a
+  best price changed 4 times or fewer. The history starts when the
+  recorder starts.
+- The price step (1¢ or 0.1¢) is read from the prices in the book.
+- It is an estimate, not a promise: no correction factor, no fill model.
+- `RECORDER_TERMS=0` turns the reads off.
+
 ## Reading status.json
 
 - `markets.heard` of `markets.listed`: how many markets have sent a book.

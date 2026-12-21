@@ -28,6 +28,8 @@ Settings (environment; every one has a default):
   RECORDER_WS_URL       the socket (tests point it at a stand-in)
   RECORDER_HTTP_PORT    serve the live page here (recorder/live.py);
                         APP=recorder serves it on $PORT. Unset = no page
+  RECORDER_TERMS        0 = do not read the reward terms (the page's
+                        "where to rest" tab then has nothing to show)
 """
 
 from __future__ import annotations
@@ -45,6 +47,8 @@ import time
 from .core import Recorder
 from .live import Live, Server, port_from
 from .sink import Chunk, GitHubStore, LocalStore, Spool, iso
+from .spots import rows as spot_rows
+from .terms import HOST as TERMS_HOST, Terms
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WS_URL = "wss://api.polymarket.us/v1/ws/markets"
@@ -59,6 +63,8 @@ SUBS_PER_CONN = 10
 MAX_CONNS = 2
 MARKETS_REFRESH_S = 600.0
 RECONNECT_MIN_S, RECONNECT_MAX_S = 5.0, 60.0
+TERMS_EVERY_S = 1800.0
+TERMS_LIST_EVERY_S = 6 * 3600.0
 EARLY_CUT_BYTES = 8 * 1024 * 1024
 FIRST_STATUS_S = 60.0
 SILENT_AFTER_S = 300.0
@@ -178,6 +184,9 @@ class Runner:
         # the live page's view, built from the same lines the files get
         self.live = Live(self.boot)
         self.http = None
+        # the reward terms, read only while the live page is on
+        self.terms = Terms(host=env.get("RECORDER_TERMS_HOST") or TERMS_HOST)
+        self._spots_cache: dict = {}
         self.stop = asyncio.Event()
         self._upload_lock = asyncio.Lock()
 
@@ -468,6 +477,52 @@ class Runner:
                                      "connections", "last_frame_age_s", "lag_ms",
                                      "trade_check", "rest_check", "files")}
 
+    async def terms_loop(self) -> None:
+        """The watched markets' reward terms every TERMS_EVERY_S, and the
+        whole politics reward list (for the markets in each event) every
+        TERMS_LIST_EVERY_S. Public reads, no key."""
+        listed_for = -1
+        while not self.stop.is_set():
+            if not self.markets:
+                await self._sleep(2.0)
+                continue
+            try:
+                await asyncio.to_thread(self.terms.read, list(self.markets))
+                if self.terms.error:
+                    self._err(self.terms.error)
+            except Exception as e:  # noqa: BLE001 — the page says the terms are old
+                self._err(f"reward terms: {type(e).__name__}: {e}")
+            if (time.time() - self.terms.listed_at > TERMS_LIST_EVERY_S
+                    or listed_for != self.generation):
+                try:
+                    await asyncio.to_thread(self.terms.read_list, list(self.markets))
+                    listed_for = self.generation
+                except Exception as e:  # noqa: BLE001 — the watch list's own count stands in
+                    self._err(f"reward list: {type(e).__name__}: {e}")
+            generation = self.generation
+            waited = 0.0
+            while (not self.stop.is_set() and waited < TERMS_EVERY_S
+                   and generation == self.generation):
+                await self._sleep(5.0)
+                waited += 5.0
+
+    def spots_view(self, stake: float, window_min: float) -> dict:
+        """What /live/spots.json answers; worked out at most once in two
+        seconds for the same question."""
+        now = time.time()
+        key = (round(stake, 2), round(window_min, 1))
+        hit = self._spots_cache.get(key)
+        if hit and now - hit[0] < 2.0:
+            return hit[1]
+        got = {"now_ms": int(now * 1000), "stake": stake, "window_min": window_min,
+               "started_ms": int(self.started * 1000),
+               "rows": spot_rows(self.live, self.terms, stake, window_min, int(now * 1000)),
+               "terms": self.terms.report()}
+        if len(self._spots_cache) > 50:
+            self._spots_cache.clear()
+        self._spots_cache[key] = (now, got)
+        return got
+
     def _err(self, text: str) -> None:
         self.errors.append(f"{iso(time.time())} {text}"[:240])
         del self.errors[:-50]
@@ -493,7 +548,10 @@ class Runner:
         if port:
             try:
                 self.http = await Server(self.live, self.live_status,
-                                         self.env.get("DASH_PASSWORD", "")).start(port)
+                                         self.env.get("DASH_PASSWORD", ""),
+                                         spots=self.spots_view).start(port)
+                if self.env.get("RECORDER_TERMS", "1") != "0":
+                    tasks.append(asyncio.create_task(self.terms_loop()))
                 say(f"live page on port {self.http.port}"
                     + ("" if self.env.get("DASH_PASSWORD") else " — no key set, open"))
             except OSError as e:
