@@ -1,8 +1,8 @@
 {
- "written": "2026-12-22T23:30:01Z",
+ "written": "2026-12-22T23:45:02Z",
  "boot": "6b2aeefb",
  "started": "2026-12-22T21:43:23Z",
- "uptime_hours": 1.78,
+ "uptime_hours": 2.03,
  "read_only": true,
  "markets": {
   "listed": 162,
@@ -17,9 +17,9 @@
   "0": {
    "state": "live",
    "markets": 162,
-   "connects": 2,
+   "connects": 3,
    "last_close": "ConnectionClosedOK: received 1001 (going away) max connection age; then sent 1001 (going away) max connection age",
-   "since": "2026-12-22T22:47:41Z"
+   "since": "2026-12-22T23:44:47Z"
   },
   "1": {
    "state": "idle",
@@ -29,53 +29,32 @@
   }
  },
  "counts": {
-  "frames": 69773,
-  "books_same": 1871,
-  "books_full": 324,
-  "books_changed": 67402,
-  "trades": 176,
+  "frames": 78669,
+  "books_same": 2254,
+  "books_full": 486,
+  "books_changed": 75707,
+  "trades": 222,
   "unknown": 0,
   "refused": 0,
   "bad": 0
  },
- "lines": 69622,
- "files_cut": 8,
+ "lines": 78358,
+ "files_cut": 9,
  "last_frame_age_s": 0.0,
  "lag_ms": {
   "samples": 5000,
-  "p50": 113.1,
-  "p95": 162.0
+  "p50": 112.8,
+  "p95": 161.2
  },
  "trade_check": {
-  "markets_with_trades": 19,
-  "agree": 14,
-  "differ": 5,
-  "differ_sample": {
-   "enwc-uspres-nom-rep-2028-vivram": [
-    "0",
-    "7006.00"
-   ],
-   "pvwc-usp-mn-2028-11-07-rep": [
-    "0",
-    "5531.0"
-   ],
-   "pvwc-usp-mo-2028-11-07-dem": [
-    "0",
-    "214.00"
-   ],
-   "pvwc-usp-nv-2028-11-07-rep": [
-    "20.00",
-    "38.22"
-   ],
-   "pvwc-usp-vt-2028-11-07-rep": [
-    "0",
-    "3652.00"
-   ]
-  }
+  "markets_with_trades": 0,
+  "agree": 0,
+  "differ": 0,
+  "differ_sample": {}
  },
  "rest_check": {
-  "reads": 421,
-  "same_version_equal": 400,
+  "reads": 480,
+  "same_version_equal": 459,
   "same_version_differ": 0,
   "errors": 0,
   "http_429": 0,
@@ -83,18 +62,18 @@
  },
  "files": {
   "store": "wfco223/Liquidity-rewards branch recorder-data",
-  "files_uploaded": 9,
-  "bytes_uploaded": 2087796,
+  "files_uploaded": 10,
+  "bytes_uploaded": 2367757,
   "files_waiting": 0,
   "bytes_waiting": 0,
   "files_lost": 0,
   "lost_sample": [],
-  "last_file": "rec/2026-12-22/20261222T231500Z-6b2aeefb-00007.jsonl.gz",
-  "last_file_ms": 1797982201705,
+  "last_file": "rec/2026-12-22/20261222T233000Z-6b2aeefb-00008.jsonl.gz",
+  "last_file_ms": 1797983102258,
   "last_error": ""
  },
  "reward_list": {
-  "read": "2026-12-22T23:13:27Z",
+  "read": "2026-12-22T23:43:28Z",
   "markets": 695,
   "files": 1,
   "last_file": "terms/2026-12-22/20261222T214324Z.json.gz",
