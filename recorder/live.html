@@ -227,8 +227,8 @@
     <footer>
       The server reads your open orders about each 20 seconds. <span id="mrule"></span>
       "Predicted" is made one time, when the server first sees the order: the average of what that order would have earned in the hour before it, and in the 6 hours before it.
-      "Measured" is the reward arithmetic on the order book as it was, added up at each change of the book while the order rests. A day is 00:00 to 24:00 UTC (7 PM to 7 PM Eastern Time).
-      "Paid" is the exchange's own payout row for that market and day. The exchange posts it later, market by market.
+      "Measured" is the reward arithmetic on the order book as it was, added up at each change of the book while the order rests. A day is midnight to midnight Eastern Time.
+      "Paid" is the exchange's own payout row for that market and day. The exchange posts it later, market by market, and cuts each one down to a whole cent.
       "Filled" comes from the trade record of the exchange. "Left the list" means that the order was cancelled outside this page, or that the exchange removed it.
       <span id="mkeep">This history is kept on the server only. A new deployment starts it again.</span>
     </footer>

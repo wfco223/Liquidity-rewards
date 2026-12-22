@@ -1,6 +1,7 @@
 """The account's own orders: read, estimated, and held against the pay."""
 
 import asyncio
+import calendar
 import json
 import os
 import re
@@ -263,12 +264,12 @@ class Tracking(unittest.TestCase):
             m.take_orders([self.order("a")], self.T0 + 20 * i)
             m.sample(self.T0 + 20 * i)
         d = m.days(self.T0 + 3600)[0]
-        self.assertEqual((d["day"], d["paid"], d["ratio"], d["open"]), ("2026-12-21", None, None, True))
+        self.assertEqual((d["day"], d["paid"], d["ratio"], d["open"]), ("2026-12-20", None, None, True))
         self.assertAlmostEqual(d["est"], rate / 24, places=3)
         self.assertEqual(d["hours"], 1.0)
-        m.take_earnings([{"date": "2026-12-21", "s": SLUG, "usd": 0.02, "status": "PAID"},
-                         {"date": "2026-12-21", "s": "never-estimated", "usd": 0.5, "status": "PAID"},
-                         {"date": "2026-12-21", "s": "skipped-one", "usd": 9.0, "status": "SKIPPED"}],
+        m.take_earnings([{"date": "2026-12-20", "s": SLUG, "usd": 0.02, "status": "PAID"},
+                         {"date": "2026-12-20", "s": "never-estimated", "usd": 0.5, "status": "PAID"},
+                         {"date": "2026-12-20", "s": "skipped-one", "usd": 9.0, "status": "SKIPPED"}],
                         self.T0 + 90000)
         d = m.days(self.T0 + 90000)[0]
         self.assertFalse(d["open"])
@@ -277,6 +278,22 @@ class Tracking(unittest.TestCase):
         self.assertAlmostEqual(d["ratio"], 0.52 / (rate / 24), places=1)
         own = [x for x in d["markets"] if x["s"] == SLUG][0]
         self.assertEqual(own["paid"], 0.02)
+
+    def test_a_day_is_midnight_to_midnight_eastern_time(self):
+        """The exchange's own reward day, as its payouts of 2026-12-21 showed."""
+        utc = lambda *a: calendar.timegm((*a, 0, 0, 0)[:6])  # noqa: E731
+        self.assertEqual([mine.reward_day(utc(2026, 12, 22, h)) for h in (0, 4, 5, 23)],
+                         ["2026-12-21", "2026-12-21", "2026-12-22", "2026-12-22"])
+        self.assertEqual(mine.reward_day(utc(2026, 12, 22, 5) - 0.001), "2026-12-21")
+        self.assertEqual(mine.midnight(utc(2026, 12, 22, 4)), utc(2026, 12, 21, 5))
+        self.assertEqual(mine.midnight(utc(2026, 7, 4, 4)), utc(2026, 7, 4, 4))          # summer time
+        self.assertEqual(mine.midnight(utc(2027, 3, 14, 23)), utc(2027, 3, 14, 5))       # the day that the clock changes
+        m = tracker()
+        m.covered = {str(utc(2026, 12, 21, 5) + 3600 * h): 3600.0 for h in range(30)}
+        m.hours = {f"{SLUG}|{h}": 0.01 for h in m.covered}
+        m.take_earnings([{"date": "2026-12-21", "s": SLUG, "usd": 0.24, "status": "PENDING"}], 0.0)
+        got = [(d["day"], d["est"], d["hours"], d["paid"], d["ratio"], d["open"]) for d in m.days(utc(2026, 12, 22, 11))]
+        self.assertEqual(got, [("2026-12-22", 0.06, 6.0, None, None, True), ("2026-12-21", 0.24, 24.0, 0.24, 1.0, False)])
 
     def test_the_state_file_brings_the_hours_back(self):
         tmp = tempfile.mkdtemp()

@@ -251,8 +251,14 @@ to those five.
   the measurement to the exchange's own rows.
 - The exchange's payout rows are read every 30 minutes and shown per day
   beside the estimate: paid, estimate, and paid ÷ estimate over the
-  markets posted so far. A day is 00:00-24:00 UTC, an assumption until a
-  paid day confirms it.
+  markets posted so far.
+- A day is midnight to midnight Eastern Time. The first payout rows of the
+  season settled it (2026-12-21, posted the next day; until then the page
+  counted UTC days): of the 38 markets with no order before the server
+  started at 7:30 PM, 36 were paid what was measured up to midnight, cut
+  down to a whole cent, and the other two one cent more. So the exchange
+  cuts each market's day down to a whole cent, and a market that earns
+  less than a cent in a day pays nothing.
 - Nothing of this goes to the repository of the code, which is public. The
   state is a file on the container's disk (see "The measured totals across a
   deploy"), and, when he has one, in his private store.
