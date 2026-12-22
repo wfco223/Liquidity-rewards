@@ -51,7 +51,8 @@ class Building(unittest.TestCase):
         self.assertEqual((first["rate"], first["reward"], first["now"], first["lo"], first["hi"], first["hist_min"]),
                          (1.0, 1.4, 1.0, 1.0, 1.7, 360.0))
         self.assertEqual(got["spots"]["rows"][0]["rate"], 1.2)               # the book now, with no history
-        self.assertEqual(got["recorder"], {"live": True, "heard": 162, "listed": 162, "last_frame_age_s": 0.4})
+        self.assertEqual(got["recorder"], {"live": True, "heard": 162, "listed": 162, "last_frame_age_s": 0.4,
+                                           "store": "off", "saved_ms": 0})
 
     def test_the_measured_earnings_and_the_orders(self):
         m = summary.build(STATUS, self.rows(), MINE, {"m-oh", "m-tx"}, 1000, True)["mine"]

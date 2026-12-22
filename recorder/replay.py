@@ -1,6 +1,6 @@
 """Read the recorder's files back: rebuild every book, list every trade.
 
-    python -m recorder.replay FILE.jsonl.gz [FILE ...]      a summary
+    python -m recorder.replay FILE.jsonl.xz [FILE ...]      a summary
     python -m recorder.replay --books FILE ...              final books too
 
 Files are read in the order given; name order is time order. Each file
@@ -9,16 +9,16 @@ opens with a checkpoint of every book, so any one file replays alone.
 
 from __future__ import annotations
 
-import gzip
 import json
 import sys
 from decimal import Decimal
 
+from .small import open_text
+
 
 def read_lines(paths):
     for path in paths:
-        opener = gzip.open if str(path).endswith(".gz") else open
-        with opener(path, "rt", encoding="utf-8") as f:
+        with open_text(path) as f:
             for text in f:
                 text = text.strip()
                 if text:

@@ -10,6 +10,9 @@ back, the same readings are worked out from them by the same code that
 takes the live ones (spots.Past.sample), and they are put in front of
 the live readings.
 
+With a private store (recorder/private.py) the files there are read first,
+and the public ones only for the time before the first of those.
+
 Read-only and public: one list of each day's folder, then the files.
 Market data only, nothing about the account. The reads are made with
 no key. Only when GitHub turns the keyless LIST away for too many
@@ -24,17 +27,17 @@ never filled in from the book before it.
 from __future__ import annotations
 
 import calendar
-import gzip
 import json
 import re
 import time
 import types
 
 from .live import Live
+from .small import unpack
 from .spots import PAST_EVERY_S, PAST_KEEP, Past
 
 GH_API = "https://api.github.com"
-NAME = re.compile(r"^(\d{8}T\d{6}Z)-[0-9a-f]+-\d+\.jsonl\.gz$")
+NAME = re.compile(r"^(\d{8}T\d{6}Z)-[0-9a-f]+-\d+\.jsonl\.(?:gz|xz)$")
 GAP_S = 120.0                 # no line for this long: the feed was not recorded
 SETTLE_S = 10.0               # after the first line, or a gap: let the checkpoint land
 BEFORE_S = 1800.0             # files that began this long before the span are read too
@@ -105,8 +108,34 @@ class Source:
         return r.content
 
 
+class Both:
+    """The files of his private store (recorder/private.py), and the public
+    ones for the time before the first of them."""
+
+    def __init__(self, own, public):
+        self.own, self.public = own, public
+
+    def names(self, days: list[str], start: float) -> list[tuple[str, str]]:
+        try:
+            mine, why = [x for day in days for x in self.own.list_day(day)], None
+        except Exception as e:  # noqa: BLE001 — the public ones can do
+            mine, why = [], e
+        first = min((name_time(n) or float("inf") for n, _p in mine), default=float("inf"))
+        if first <= start:
+            return mine
+        try:
+            return [x for day in days for x in self.public.list_day(day) if (name_time(x[0]) or 0.0) < first] + mine
+        except Exception:  # noqa: BLE001 — a shorter past is better than none
+            if mine:
+                return mine
+            raise why or RuntimeError("no recorded files") from None
+
+    def get(self, where: str) -> bytes:
+        return (self.public if where.startswith("https://") else self.own).get(where)
+
+
 def lines_of(data: bytes):
-    for text in gzip.decompress(data).decode("utf-8").splitlines():
+    for text in unpack(data).decode("utf-8").splitlines():
         text = text.strip()
         if text:
             try:
@@ -124,9 +153,8 @@ def build(source, by_slug: dict, now: float, keep_s: float = PAST_KEEP * PAST_EV
     t0 = time.time()
     start = now - keep_s
     terms = types.SimpleNamespace(by_slug=dict(by_slug))
-    names: list[tuple[str, str]] = []
-    for day in days_of(start - BEFORE_S, now):
-        names += source.list_day(day)
+    days = days_of(start - BEFORE_S, now)
+    names = source.names(days, start) if hasattr(source, "names") else [x for day in days for x in source.list_day(day)]
     picked = sorted((n, u) for n, u in names
                     if (name_time(n) or 0.0) >= start - BEFORE_S and (name_time(n) or 0.0) <= now)
     picked = picked[-MAX_FILES:]
