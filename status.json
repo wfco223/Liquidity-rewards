@@ -1,8 +1,8 @@
 {
- "written": "2026-12-22T14:45:01Z",
+ "written": "2026-12-22T15:00:02Z",
  "boot": "6b2a4cd5",
  "started": "2026-12-22T10:11:33Z",
- "uptime_hours": 4.56,
+ "uptime_hours": 4.81,
  "read_only": true,
  "markets": {
   "listed": 162,
@@ -17,9 +17,9 @@
   "0": {
    "state": "live",
    "markets": 162,
-   "connects": 5,
-   "last_close": "ConnectionClosedOK: received 1001 (going away) max connection age; then sent 1001 (going away) max connection age",
-   "since": "2026-12-22T14:16:40Z"
+   "connects": 6,
+   "last_close": "ConnectionClosedOK: received 1001 (going away) server shutting down; then sent 1001 (going away) server shutting down",
+   "since": "2026-12-22T14:59:51Z"
   },
   "1": {
    "state": "idle",
@@ -29,32 +29,32 @@
   }
  },
  "counts": {
-  "frames": 190272,
-  "books_same": 10659,
-  "books_full": 810,
-  "books_changed": 178578,
-  "trades": 225,
+  "frames": 200316,
+  "books_same": 11269,
+  "books_full": 972,
+  "books_changed": 187845,
+  "trades": 230,
   "unknown": 0,
   "refused": 0,
   "bad": 0
  },
- "lines": 183778,
- "files_cut": 19,
- "last_frame_age_s": 0.4,
+ "lines": 193435,
+ "files_cut": 20,
+ "last_frame_age_s": 0.2,
  "lag_ms": {
   "samples": 5000,
-  "p50": 103.7,
-  "p95": 159.3
+  "p50": 103.0,
+  "p95": 158.3
  },
  "trade_check": {
-  "markets_with_trades": 8,
-  "agree": 8,
+  "markets_with_trades": 0,
+  "agree": 0,
   "differ": 0,
   "differ_sample": {}
  },
  "rest_check": {
-  "reads": 1078,
-  "same_version_equal": 1004,
+  "reads": 1137,
+  "same_version_equal": 1062,
   "same_version_differ": 0,
   "errors": 0,
   "http_429": 0,
@@ -62,13 +62,13 @@
  },
  "files": {
   "store": "wfco223/Liquidity-rewards branch recorder-data",
-  "files_uploaded": 19,
-  "bytes_uploaded": 5447079,
+  "files_uploaded": 20,
+  "bytes_uploaded": 5745113,
   "files_waiting": 0,
   "bytes_waiting": 0,
   "files_lost": 0,
   "lost_sample": [],
-  "last_file": "rec/2026-12-22/20261222T143000Z-6b2a4cd5-00018.jsonl.gz",
+  "last_file": "rec/2026-12-22/20261222T144500Z-6b2a4cd5-00019.jsonl.gz",
   "last_error": ""
  },
  "errors": []
