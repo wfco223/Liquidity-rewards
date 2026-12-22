@@ -1,8 +1,8 @@
 {
- "written": "2026-12-22T11:00:01Z",
+ "written": "2026-12-22T11:15:01Z",
  "boot": "6b2a4cd5",
  "started": "2026-12-22T10:11:33Z",
- "uptime_hours": 0.81,
+ "uptime_hours": 1.06,
  "read_only": true,
  "markets": {
   "listed": 162,
@@ -17,9 +17,9 @@
   "0": {
    "state": "live",
    "markets": 162,
-   "connects": 1,
-   "last_close": "",
-   "since": "2026-12-22T10:11:34Z"
+   "connects": 2,
+   "last_close": "ConnectionClosedOK: received 1001 (going away) max connection age; then sent 1001 (going away) max connection age",
+   "since": "2026-12-22T11:04:51Z"
   },
   "1": {
    "state": "idle",
@@ -29,37 +29,32 @@
   }
  },
  "counts": {
-  "frames": 31575,
-  "books_same": 1069,
-  "books_full": 162,
-  "books_changed": 30279,
-  "trades": 65,
+  "frames": 42627,
+  "books_same": 1622,
+  "books_full": 324,
+  "books_changed": 40612,
+  "trades": 69,
   "unknown": 0,
   "refused": 0,
   "bad": 0
  },
- "lines": 31345,
- "files_cut": 4,
- "last_frame_age_s": 0.3,
+ "lines": 42067,
+ "files_cut": 5,
+ "last_frame_age_s": 0.0,
  "lag_ms": {
   "samples": 5000,
-  "p50": 109.5,
-  "p95": 187.4
+  "p50": 107.8,
+  "p95": 167.4
  },
  "trade_check": {
-  "markets_with_trades": 42,
-  "agree": 41,
-  "differ": 1,
-  "differ_sample": {
-   "pvwc-usp-ga-2028-11-07-dem": [
-    "2.01",
-    "3.00"
-   ]
-  }
+  "markets_with_trades": 1,
+  "agree": 1,
+  "differ": 0,
+  "differ_sample": {}
  },
  "rest_check": {
-  "reads": 190,
-  "same_version_equal": 187,
+  "reads": 249,
+  "same_version_equal": 244,
   "same_version_differ": 0,
   "errors": 0,
   "http_429": 0,
@@ -67,13 +62,13 @@
  },
  "files": {
   "store": "wfco223/Liquidity-rewards branch recorder-data",
-  "files_uploaded": 4,
-  "bytes_uploaded": 937652,
+  "files_uploaded": 5,
+  "bytes_uploaded": 1266169,
   "files_waiting": 0,
   "bytes_waiting": 0,
   "files_lost": 0,
   "lost_sample": [],
-  "last_file": "rec/2026-12-22/20261222T104500Z-6b2a4cd5-00003.jsonl.gz",
+  "last_file": "rec/2026-12-22/20261222T110000Z-6b2a4cd5-00004.jsonl.gz",
   "last_error": ""
  },
  "errors": []
