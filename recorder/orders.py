@@ -423,6 +423,9 @@ class Orders:
             return "", ""
         if not e.get("program"):
             return "This market has no reward program now.", ""
+        if e.get("holds"):                            # an order that only fills a side up (recorder/drops.py)
+            return (f"It is far behind the best price, so it {'almost never' if e['rare'] else 'seldom'} fills, and it earns almost "
+                    f"nothing itself. Its shares count for the {count(e['target'])} that the {side} side must have."), ""
         if e.get("avg") is not None:
             m = e["min"]
             span = "6 hours" if m >= 330 else f"{m / 60:.1f} hours" if m >= 90 else f"{m:.0f} min"

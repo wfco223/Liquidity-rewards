@@ -23,6 +23,10 @@ What it writes: a fill rate (whole orders a day) for each kind of order of
 recorder/value.py, the loss a share for each price step, and each side's
 own days and fills. The first guesses below count as ONE fill for a rate
 and FIVE for a loss, so a few hours of data cannot run away with it.
+
+With --behind CENTS the paper orders rest that far behind the best price
+(less than 0: one step in front of it). It writes no file: it is how the
+table PLACE of recorder/value.py was measured, and how to do it again.
 """
 
 from __future__ import annotations
@@ -69,7 +73,8 @@ class Tape:
     """The books, best prices and trades as they were recorded, and the
     paper orders on them. Feed it lines in time order, then `close`."""
 
-    def __init__(self):
+    def __init__(self, behind: float = 0.0):
+        self.behind = behind                        # cents behind the best price
         self.rate = {s: {k: [0.0, 0.0] for k in kinds} for s, kinds in STEPS.items()}     # filled, days
         self.loss = {s: [0.0, 0.0] for s in STEPS}                                        # cents x part, part
         self.own: dict[str, list] = {}
@@ -168,10 +173,29 @@ class Tape:
         money = price if side == "bid" else 1.0 - price
         if money <= EPS:
             return
+        if self.behind:
+            price = self._elsewhere(slug, side, bid, ask)
+            if price is None:
+                return
+            ahead = self._there(slug, side, price)
         ev = self.events.get(slug, ())
         kind = kind_of(self._step(slug), money, sum(1 for t in ev if t > at - WINDOW_H * 3600), (at - self.begin) / 3600.0)
         self.rest[slug, side] = Paper(price, STAKE / money, ahead, at, kind)
         self.orders += 1
+
+    def _elsewhere(self, slug: str, side: str, bid: float, ask: float) -> float | None:
+        """The price `behind` cents from the best one; None where the market
+        has no such price, or an order there would trade at once."""
+        tick = 0.001 if slug in self.fine else 0.01
+        off = -tick if self.behind < 0 else self.behind / 100.0
+        price = round(bid - off if side == "bid" else ask + off, 4)
+        if abs(off / tick - round(off / tick)) > 1e-6 or not tick - EPS <= price <= 1.0 - tick + EPS:
+            return None
+        return None if (price >= ask - EPS if side == "bid" else price <= bid + EPS) else price
+
+    def _there(self, slug: str, side: str, price: float) -> float:
+        levels = self.books[slug][0 if side == "bid" else 1]
+        return next((q for p, q in levels.items() if abs(p - price) <= EPS), 0.0)
 
     def _off(self, key: tuple, at: float) -> None:
         o = self.rest.pop(key)
@@ -238,6 +262,8 @@ class Tape:
             return
         best = self.top.get(slug) or (None,) * 4
         best_p, best_q = (best[0], best[1]) if side == "bid" else (best[2], best[3])
+        if self.behind and slug in self.books:      # who left the line there is not ahead any more
+            o.ahead = min(o.ahead, self._there(slug, side, o.price))
         if price < o.price - EPS if side == "bid" else price > o.price + EPS:
             self._fill((slug, side), min(o.left, qty), ts)
         elif abs(price - o.price) <= EPS:
@@ -262,9 +288,9 @@ class Tape:
                 "own": {k: [round(d, 4), round(n, 4)] for k, (d, n) in sorted(self.own.items()) if d > 0 or n > 0}}
 
 
-def read(files) -> Tape:
+def read(files, behind: float = 0.0) -> Tape:
     """The tape of recorded files, given in time order."""
-    tape = Tape()
+    tape = Tape(behind)
     for path in files:
         try:
             with gzip.open(path, "rt", encoding="utf-8") as f:
@@ -284,6 +310,7 @@ def main(argv=None) -> int:
     ap.add_argument("folder", help="where the recorded files are (rec/<date>/*.jsonl.gz)")
     ap.add_argument("--days", type=float, default=7.0, help="only the files of the last days, counted from the newest")
     ap.add_argument("--out", default="", help="write the numbers to this file")
+    ap.add_argument("--behind", type=float, default=0.0, help="paper orders this many cents behind the best price; -1: in front of it")
     a = ap.parse_args(argv)
     files = [(name_time(os.path.basename(p)), p) for p in glob.glob(os.path.join(a.folder, "**", "*.jsonl.gz"), recursive=True)]
     files = sorted((t, p) for t, p in files if t is not None)
@@ -291,6 +318,12 @@ def main(argv=None) -> int:
         print("no recorded files there", file=sys.stderr)
         return 1
     files = [p for t, p in files if t >= files[-1][0] - a.days * 86400]
+    if a.behind:
+        tape = read(files, a.behind)
+        for step, kinds in tape.rate.items():
+            n, d = (sum(v[i] for v in kinds.values()) for i in (0, 1))
+            print(f"{step} markets, {a.behind:g} cents behind: {n:.2f} fills in {d:.1f} days of orders" + (f" = {n / d:.4f} a day" if d else ""))
+        return 0
     got = read(files).numbers(time.time())
     if a.out:
         os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)

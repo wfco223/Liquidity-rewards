@@ -95,6 +95,42 @@ class Filling(unittest.TestCase):
         self.assertAlmostEqual(soon[0], (600 - 120 + 3 * HOUR - 60 - 600 - 900) / 86400, places=4)     # days it rested
 
 
+class Elsewhere(unittest.TestCase):
+    """Paper orders that do not join the best price: how the table PLACE of recorder/value.py was measured."""
+
+    def filled(self, behind, *lines):
+        tape = fills.Tape(behind)
+        for j in sorted([OPEN, *beats(T0, T0 + 3 * HOUR), *lines], key=lambda j: j["r"]):
+            tape.line(j)
+        tape.close()
+        return tape.own.get(FINE + "|bid", [0, 0])[1]
+
+    def test_behind_the_best_price(self):
+        # 200 shares at 49.9c, behind the 50 that rest there
+        self.assertEqual(self.filled(0.1, trade(T0 + 600, 0.5, 300)), 0.0)                 # the best price takes all of it
+        self.assertEqual(self.filled(0.1, trade(T0 + 600, 0.499, 50)), 0.0)
+        self.assertAlmostEqual(self.filled(0.1, trade(T0 + 600, 0.499, 150)), 0.5, places=2)
+        self.assertEqual(self.filled(2.0, trade(T0 + 600, 0.499, 5000)), 0.0)
+        self.assertEqual(self.filled(2.0, trade(T0 + 600, 0.47, 5000)), 1.0)
+        # who left the line at that price is not ahead any more
+        self.assertAlmostEqual(self.filled(0.1, change(T0 + 500, [["0.499", "0"]]), trade(T0 + 600, 0.499, 100)), 0.5, places=2)
+
+    def test_in_front_of_it(self):
+        self.assertAlmostEqual(self.filled(-1, trade(T0 + 600, 0.501, 100)), 0.5, places=2)       # nobody is ahead at 50.1c
+        shut = change(T0 + 1, [["0.504", "5"]])
+        self.assertEqual(self.filled(-1, shut, trade(T0 + 600, 0.505, 100)), 0.0)          # no room: there it would trade at once
+
+    def test_the_tool_says_it_and_writes_nothing(self):
+        with tempfile.TemporaryDirectory() as d:
+            with gzip.open(os.path.join(d, f"{stamp(T0)}-6b2959d9-00000.jsonl.gz"), "wt") as f:
+                f.write("".join(json.dumps(j) + "\n" for j in sorted([OPEN, trade(T0 + 600, 0.47, 5000), *beats(T0, T0 + HOUR)], key=lambda j: j["r"])))
+            said, out = io.StringIO(), os.path.join(d, "x.json")
+            with redirect_stdout(said):
+                self.assertEqual(fills.main([d, "--behind", "2", "--out", out]), 0)
+            self.assertFalse(os.path.exists(out))
+        self.assertRegex(said.getvalue(), r"0\.1c markets, 2 cents behind: 1\.00 fills in 0\.\d days of orders")
+
+
 class Counting(unittest.TestCase):
     def test_a_hole_in_the_recording_is_not_time(self):
         a, b = beats(T0, T0 + HOUR), beats(T0 + 5 * HOUR, T0 + 6 * HOUR)

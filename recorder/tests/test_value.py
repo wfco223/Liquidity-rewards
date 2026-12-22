@@ -34,6 +34,16 @@ class Sums(unittest.TestCase):
                          ["none", "some", "some", "busy", "busy"])
         self.assertEqual(value.kind_of("0.1c", 0.5, 0, 1.9), "unknown")
 
+    def test_the_place_in_the_line(self):
+        for tick in (0.001, 0.01):
+            row = [round(value.place(tick, c / 100), 9) for c in (0, .1, .15, .5, 1, 1.5, 2, 3, 4, 4.9, 5, 9, 60)]
+            self.assertEqual((row[0], row), (1.0, sorted(row, reverse=True)))              # farther back it never fills more often
+            self.assertGreater(row[-1], 0.0)
+            self.assertEqual(value.place(tick, -tick), value.FRONT)                        # in front of everybody: more often
+        self.assertAlmostEqual(value.place(0.001, 0.015), (0.37 + 0.20) / 2)               # between two measured places
+        self.assertLess(value.place(0.001, 0.049), 0.01)
+        self.assertAlmostEqual(value.place(0.001, 1e-12), 1.0)
+
     def test_a_side_with_no_record_has_the_rate_of_its_kind(self):
         self.assertAlmostEqual(self.v.fills_day("new", "bid", 0.001, 0.5, 0, 6.0), 0.05)
         self.assertAlmostEqual(self.v.fills_day("new", "bid", 0.01, 0.03, 0, 6.0), 0.02)

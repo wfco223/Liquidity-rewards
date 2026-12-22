@@ -35,6 +35,7 @@ from array import array
 from .value import EVENT_GAP_S, WINDOW_H
 
 EPS = 1e-9
+FAR_W = 0.03                  # an order whose shares count for less than this part of those at the best price is "far"
 HIST_KEEP_MS = 6 * 3600 * 1000
 HIST_MAX = 4000
 STABLE_RANGE_C = 1.0          # the midpoint moved 1c or less in the window
@@ -163,14 +164,17 @@ def own_estimates(bids: dict, asks: dict, tick: float, term: dict, mine: list[di
     "qty"}. The book holds them already, so nothing is added; a level the
     book shows smaller than our own size there (the list ran ahead of the
     book) is taken at our size. Returns one dict an order: share, est_day,
-    pays, and `why` in words when it earns nothing."""
+    pays, and `why` in words when it earns nothing. `far`: it is so far
+    behind the best price that it earns nothing worth a word, and its
+    shares count for the Target Size of the side; `held`: the market pays;
+    `spare`: its side has the Target Size without it."""
     b, a = levels_of(bids, True), levels_of(asks, False)
     target, df, ms = term["target"], term["df"], term.get("max_spread") or 0.0
     side_pool = term.get("side_pool") or 0.0
     out = []
     if not b or not a:
         return [{"id": o["id"], "share": 0.0, "est_day": 0.0, "pays": False,
-                 "why": "one side of the book is empty"} for o in mine]
+                 "why": "one side of the book is empty", "far": False, "held": False, "spare": False} for o in mine]
     mid = (b[0][0] + a[0][0]) / 2
     sides = {}
     for name, lv, buy in (("bid", b, True), ("ask", a, False)):
@@ -195,7 +199,7 @@ def own_estimates(bids: dict, asks: dict, tick: float, term: dict, mine: list[di
                 cum += q
                 if cum >= target - EPS:
                     break
-        sides[name] = {"have": have, "weights": weights, "denom": denom,
+        sides[name] = {"have": have, "weights": weights, "denom": denom, "best": round(band[0][0] / tick) if band else 0,
                        "band": {round(p / tick) for p, _q in band}}
     pays = sides["bid"]["have"] >= target - EPS and sides["ask"]["have"] >= target - EPS
     for o in mine:
@@ -213,7 +217,8 @@ def own_estimates(bids: dict, asks: dict, tick: float, term: dict, mine: list[di
         else:
             why, share = "", (o["qty"] * sd["weights"][key] / sd["denom"]) if sd["denom"] else 0.0
         out.append({"id": o["id"], "share": share, "est_day": share * side_pool if pays else 0.0,
-                    "pays": pays and share > 0, "why": why})
+                    "pays": pays and share > 0, "why": why, "held": pays, "spare": sd["have"] - o["qty"] >= target - EPS,
+                    "far": key in sd["band"] and df ** abs(sd["best"] - key) < FAR_W})
     return out
 
 

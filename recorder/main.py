@@ -677,7 +677,9 @@ class Runner:
             book[side] = shares.without(book[side], [{"price": old_price, "qty": old_qty}], tick)
         one = new_order(book["bid"], book["ask"], tick, term, side, price, qty)
         past = self.past.order(slug, side, price, qty, tick, term, time.time(), WINDOWS[-1][1])
-        return {"program": True, "now": one["est_day"], "why": one["why"],
+        best = next(iter(levels_of(book[side], side == "bid")), (price, 0.0))[0]
+        return {"program": True, "now": one["est_day"], "why": one["why"], "holds": one["far"], "target": term["target"],
+                "rare": value.place(tick, abs(best - price)) <= drops.RARE,
                 "avg": past["avg"] if past else None, "min": past["min"] if past else 0.0}
 
     def give_handover(self) -> dict:
@@ -828,7 +830,7 @@ class Runner:
             was = self._avg_cache.get(key)
             if was is None or now - was[0] > 60.0:
                 got = self.past.order(slug, side, price, qty, tick, term, now, WINDOWS[-1][1])
-                if len(self._avg_cache) > 200:
+                if len(self._avg_cache) > 1000:
                     self._avg_cache.clear()
                 was = self._avg_cache[key] = (now, got["avg"] if got else None)
             return was[1]
@@ -864,7 +866,7 @@ class Runner:
                 mk, (rate, pool) = self._market_now(slug, now), was.get(key, (0.0, None))
                 mk["fill_cost"] = lambda side, price, qty, tick=mk["tick"]: (
                     0.0 if self.value is None else self.value.fill_cost(side, price, qty, tick))
-                left = None if any(o["side"] == side for o in mk["his"]) else m.left_after(slug, side, start * 1000)
+                left = None if any(o["side"] == side and not o.get("holds") for o in mk["his"]) else m.left_after(slug, side, start * 1000)
                 if left is not None and rate >= drops.MIN_DAY and not own:
                     own = {r["s"]: r for r in self.shares_view()["rows"]} or {"": None}
                 target = mk["term"]["target"] if mk["term"] else 0.0
