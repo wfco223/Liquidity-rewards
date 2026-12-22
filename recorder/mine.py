@@ -49,6 +49,7 @@ from __future__ import annotations
 import calendar
 import collections
 import json
+import math
 import os
 import re
 import time
@@ -89,8 +90,10 @@ EVENTS_KEEP = 300
 DONE_KEEP = 300
 CALIB_MIN_S = 600.0
 DAYS_KEEP = 21
-RIVER_H = 24                  # hours in the Lock Screen picture
-RIVER_MIN_S = 60.0            # an hour measured for less than this is not known
+QUARTER_S = 900
+QUARTERS_KEEP_S = 2 * 86400.0
+RIVER_N = 96                  # quarters of an hour sent for the Lock Screen picture: 24 hours
+RIVER_MIN_S = 60.0            # a quarter measured for less than this is not known
 
 
 def num(v) -> float:
@@ -295,6 +298,27 @@ def utc_day(ts: float) -> str:
     return time.strftime("%Y-%m-%d", time.gmtime(ts))
 
 
+def in_quarters(hours: dict[str, float], covered: dict[str, float], paying: dict[str, float]) -> dict[str, list[float]]:
+    """What a copy from before 2026-12-22 kept by the hour, laid evenly
+    over its quarters: the last hour from its start, the others up to
+    their end. With no count of the orders, its markets that earned."""
+    usd: dict[str, float] = {}
+    markets: dict[str, int] = {}
+    for key, v in hours.items():
+        hour = key.rsplit("|", 1)[1]
+        usd[hour] = usd.get(hour, 0.0) + v
+        markets[hour] = markets.get(hour, 0) + (v > 0)
+    newest = max(covered, key=float, default="")
+    out = {}
+    for hour, s in covered.items():
+        n = min(4, max(1, math.ceil(s / QUARTER_S)))
+        first = 0 if hour == newest else 4 - n
+        held = paying.get(hour, markets.get(hour, 0) * s)
+        for i in range(first, first + n):
+            out[str(int(float(hour)) + QUARTER_S * i)] = [usd.get(hour, 0.0) / n, s / n, held / n]
+    return out
+
+
 class Mine:
     def __init__(self, live, terms, path: str | None = None, past=None):
         self.live, self.terms, self.path, self.past = live, terms, path, past
@@ -305,7 +329,8 @@ class Mine:
         self.events: collections.deque = collections.deque(maxlen=EVENTS_KEEP)
         self.hours: dict[str, float] = {}       # "slug|hour start (s)" -> measured dollars
         self.covered: dict[str, float] = {}     # "hour start (s)" -> seconds measured
-        self.paying: dict[str, float] = {}      # "hour start (s)" -> seconds that orders earned, all orders added up
+        # "start of a quarter of an hour (s)" -> [measured dollars, seconds measured, seconds that orders earned, all added up]
+        self.quarters: dict[str, list[float]] = {}
         self.paid: dict[str, dict] = {}         # "date|slug" -> {"usd", "status"}
         self.read_at = 0.0
         self.sample_at = 0.0
@@ -620,7 +645,12 @@ class Mine:
                 rec["paid_s"] += dt
                 key = f"{slug}|{hour}"
                 self.hours[key] = self.hours.get(key, 0.0) + usd
-                self.paying[hour] = self.paying.get(hour, 0.0) + dt
+                quarter = self._quarter(now)
+                quarter[0] += usd
+                quarter[2] += dt
+
+    def _quarter(self, now: float) -> list[float]:
+        return self.quarters.setdefault(str(int(now // QUARTER_S * QUARTER_S)), [0.0, 0.0, 0.0])
 
     def _reprice(self, slug: str, now: float) -> None:
         recs = self.by_market.get(slug) or []
@@ -693,6 +723,7 @@ class Mine:
         if self.ok and 0 < dt <= GAP_MAX_S:
             hour = str(int(now // 3600 * 3600))
             self.covered[hour] = self.covered.get(hour, 0.0) + dt
+            self._quarter(now)[1] += dt
         for slug in list(self.by_market):
             self._accrue(slug, now)
             self._reprice(slug, now)
@@ -763,21 +794,18 @@ class Mine:
 
     def river(self, now: float) -> dict:
         """The last 24 hours for the picture on his Lock Screen (owner,
-        2026-12-22: "I like the river the best"), oldest first, the hour
-        in progress last: the dollars an hour, and how many orders earned
-        at a time. None: the hour was not measured."""
-        last = int(now // 3600)
-        usd: dict[str, float] = {}
-        for key, v in self.hours.items():
-            hour = key.rsplit("|", 1)[1]
-            usd[hour] = usd.get(hour, 0.0) + v
-        out: dict = {"hour": last, "usd": [], "n": []}
-        for h in range(last - RIVER_H + 1, last + 1):
-            key = str(h * 3600)
-            s = self.covered.get(key, 0.0)
+        2026-12-22: "I like the river the best", then "Only show the past
+        6 hours or so"), in quarters of an hour, oldest first, the one in
+        progress last: the dollars an hour, and how many orders earned at
+        a time. None: that quarter was not measured. `last` counts the
+        quarters since 1970. The picture takes what it needs of it."""
+        last = int(now // QUARTER_S)
+        out: dict = {"last": last, "usd": [], "n": []}
+        for q in range(last - RIVER_N + 1, last + 1):
+            usd, s, held = self.quarters.get(str(q * QUARTER_S)) or (0.0, 0.0, 0.0)
             known = s >= RIVER_MIN_S
-            out["usd"].append(round(usd.get(key, 0.0) * 3600.0 / s, 4) if known else None)
-            out["n"].append(round(self.paying.get(key, 0.0) / s, 1) if known else None)
+            out["usd"].append(round(usd * 3600.0 / s, 4) if known else None)
+            out["n"].append(round(held / s, 1) if known else None)
         return out
 
     # -- what the page is sent -----------------------------------------------
@@ -838,7 +866,7 @@ class Mine:
         """All that is kept from one start to the next: the file on the
         disk, and what a new copy of the server is handed at a deploy
         (recorder/handover.py)."""
-        return {"hours": self.hours, "covered": self.covered, "paying": self.paying, "paid": self.paid,
+        return {"hours": self.hours, "covered": self.covered, "quarters": self.quarters, "paid": self.paid,
                 "orders": self.orders, "events": list(self.events), "done": list(self.done),
                 "notices": self.notices.rows, "fills": self.fills, "seen": self.seen,
                 "fills_from_ms": self.fills_from_ms, "missing": self.missing, "tape": self.tape}
@@ -853,12 +881,9 @@ class Mine:
                 float(k.rsplit("|", 1)[1])
             for k in covered:
                 float(k)
-            paying = {str(k): float(v) for k, v in (j.get("paying") or {}).items()}
-            if "paying" not in j:       # an older copy did not count the orders: take the markets that earned
-                for k, usd in hours.items():
-                    hour = k.rsplit("|", 1)[1]
-                    if usd > 0 and covered.get(hour):
-                        paying[hour] = paying.get(hour, 0.0) + covered[hour]
+            quarters = {str(int(k)): [float(v[0]), float(v[1]), float(v[2])] for k, v in (j.get("quarters") or {}).items()}
+            if "quarters" not in j:
+                quarters = in_quarters(hours, covered, {str(k): float(v) for k, v in (j.get("paying") or {}).items()})
             paid, orders = dict(j.get("paid") or {}), dict(j.get("orders") or {})
             events, done = list(j.get("events") or []), list(j.get("done") or [])
             for rec in orders.values():
@@ -878,7 +903,7 @@ class Mine:
         except (AttributeError, TypeError, ValueError, IndexError, KeyError):
             return False
         self.hours, self.covered, self.paid, self.orders = hours, covered, paid, orders
-        self.paying = paying
+        self.quarters = quarters
         self.fills, self.seen, self.fills_from_ms, self.missing = fills, trades, since, missing
         self.tape = tape
         self.notices.take(j.get("notices"))
@@ -897,7 +922,7 @@ class Mine:
         horizon = now - DAYS_KEEP * 86400
         self.hours = {k: v for k, v in self.hours.items() if float(k.rsplit("|", 1)[1]) >= horizon}
         self.covered = {k: v for k, v in self.covered.items() if float(k) >= horizon}
-        self.paying = {k: v for k, v in self.paying.items() if float(k) >= horizon}
+        self.quarters = {k: v for k, v in self.quarters.items() if float(k) >= now - QUARTERS_KEEP_S}
         try:
             os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
             tmp = self.path + ".tmp"
