@@ -75,6 +75,20 @@ one tap at a time. A page with no orders opens on "Where to rest".
   (or else at least half of the most that can be had) it is the one whose
   fills cost least; and of more shares, the fewest that do it. One step in
   front of everybody is therefore the last choice.
+- **What it brings back** is no more than his order earned in the last hour
+  while its market paid (or in the last six hours, when that was less than
+  three minutes): other people's orders come back too. The first case was
+  Illinois, Democrat on 2026-12-22. From 9 AM its bid side was paid about
+  10% of the time. Every six minutes somebody rested the missing shares, to
+  the hundredth, at 88.8¢ (4.95¢ from the midpoint: the same place as this
+  tab's own extra shares, and a second opinion that shares there count),
+  other people came in at 93.6¢ and 93.7¢, and after half a minute all of
+  them left. The book of the other minutes said 59 cents a day for his
+  order, and it had earned 41 while the side was paid.
+- **Starts and stops**: a market that began to pay three times or more in
+  the last hour. The tab says so, says how much of the hour it paid, and
+  shows the same order in the half minute in which it pays and in the
+  minutes in which it does not.
 - An order that was placed far behind the best price (its shares count for
   less than 3% of those at the best price) is there to hold the Target
   Size. "My orders" says so, it is never "not earning" on the widget or on

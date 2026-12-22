@@ -71,6 +71,7 @@ RARE = 0.05                   # an order that fills less often than this part of
 STEPS = 12                    # how far behind the best price a place is looked for, in price steps
 SIZES = 20                    # more shares are tried in this many parts of the order that he has
 COMES_BACK = 0.5
+STARTS = 3                    # a market that began to pay this many times in the last hour "starts and stops"
 CLOSING = ("SELL_LONG", "SELL_SHORT")      # an order that takes shares out: its fill is no cost, and it is not cancelled
 OTHER = {"bid": "ask", "ask": "bid"}
 AN = {"bid": "a bid", "ask": "an ask"}
@@ -91,10 +92,10 @@ def now_of(m: dict) -> dict:
     return out
 
 
-def earns_with(m: dict, add: list[dict], off: tuple = ()) -> tuple[float, list[dict]]:
+def earns_with(m: dict, add: list[dict], off: tuple = ()) -> tuple[float, list[dict], float]:
     """What all his orders in this market would earn a day with the orders
-    `add` in the book and his orders `off` out of it, and what each new
-    one would earn."""
+    `add` in the book and his orders `off` out of it, what each new one
+    would earn, and the first number again, made sure (`sure`)."""
     tick, books = m["tick"], {}
     for side, key in (("bid", "bids"), ("ask", "asks")):
         book = books[side] = dict(without(m[key], [o for o in off if o["side"] == side], m["tick"]))
@@ -105,7 +106,21 @@ def earns_with(m: dict, add: list[dict], off: tuple = ()) -> tuple[float, list[d
     his = [o for o in m["his"] if all(o["id"] != x["id"] for x in off)]
     got = own_estimates(books["bid"], books["ask"], tick, m["term"],
                         [*his, *({"id": f"new {i}", **o} for i, o in enumerate(add))])
-    return sum(e["est_day"] for e in got), got[len(his):]
+    kept, new = got[:len(his)], got[len(his):]
+    return (sum(e["est_day"] for e in got), new,
+            sum(sure(m, o, e["est_day"]) for o, e in zip(his, kept)) + sum(e["est_day"] for e in new))
+
+
+def sure(m: dict, o: dict, est: float) -> float:
+    """An order of his that nobody is paid for now, and `est` when the
+    market pays again: no more than it earned in the last hours while the
+    market paid. Other people's orders come back then too. On 2026-12-22
+    Illinois, Democrat was paid 10% of the time after 9 AM: his bid would
+    have 23% of the side on the book of the other minutes, and it had 16%."""
+    if o["est_day"] > 0 or est <= 0:
+        return est
+    was = m["while_paid"](o)
+    return est if was is None else min(est, was)
 
 
 def best_of(m: dict, side: str, off: tuple = ()) -> float | None:
@@ -123,12 +138,12 @@ def fills_cost(m: dict, o: dict, best: float | None) -> float:
 
 def offer(m: dict, add: list[dict], off: tuple = ()) -> dict:
     """These orders as a proposal, in the place of his orders `off`:
-    dollars a day more by the book now, what their fills cost a day more,
-    and the money that they take."""
-    total, new = earns_with(m, add, off)
-    more = total - sum(o["est_day"] for o in m["his"])
+    dollars a day more (`now`: by the book now, `gain`: made sure), what
+    their fills cost a day more, and the money that they take."""
+    total, new, safe = earns_with(m, add, off)
+    before = sum(o["est_day"] for o in m["his"])
     best = {o["side"]: best_of(m, o["side"], off) for o in add}
-    return {"add": add, "off": off, "gain": more, "now": more, "est": sum(e["est_day"] for e in new),
+    return {"add": add, "off": off, "gain": safe - before, "now": total - before, "est": sum(e["est_day"] for e in new),
             "risk": sum(fills_cost(m, o, best[o["side"]]) for o in add) - sum(fills_cost(m, o, best_of(m, o["side"])) for o in off),
             "rare": all(best[o["side"]] is not None and place(m["tick"], abs(o["price"] - best[o["side"]])) <= RARE for o in add),
             "money": sum(o["qty"] * (o["price"] if o["side"] == "bid" else 1.0 - o["price"]) for o in add)}
@@ -223,7 +238,7 @@ def percent(x: float) -> str:
 
 
 def span_words(minutes: float) -> str:
-    return f"{round(minutes / 60)} hours" if minutes >= 90 else f"{round(minutes)} minutes"
+    return f"{round(minutes / 60)} hours" if minutes >= 90 else "hour" if minutes >= 55 else f"{round(minutes)} minutes"
 
 
 def end_words(o: dict, part: tuple | None, price: bool = False) -> tuple[str, str]:
@@ -262,7 +277,20 @@ def fill_steps(got: dict) -> list[dict]:
         out[0]["sub"] = out[0]["sub"].split(" · ")[0] + " · both orders are necessary"
         for step in out:
             step["also"] = step["also"].replace("with it.", "with both orders.")
+    if got["now"] - got["gain"] >= 0.01:
+        for step in out:
+            step["also"] += f" It was about {usd(got['gain'])} while this market paid before, because other people's orders come back too."
     return out
+
+
+def flickers(hour: tuple | None) -> bool:
+    """A market that starts and stops: somebody's shares fill a side for
+    half a minute, and go."""
+    return hour is not None and hour[0] < 0.95 and hour[2] >= STARTS
+
+
+def starts_words(hour: tuple | None) -> str:
+    return f"This market starts and stops: it paid {percent(hour[0])} of the last {span_words(hour[1])}. " if flickers(hour) else ""
 
 
 def move_step(o: dict, got: dict) -> dict:
@@ -294,7 +322,7 @@ def steps_behind(price: float, best: float, tick: float) -> int:
     return round(abs(best - price) / tick)
 
 
-def stopped(m: dict, o: dict, lost: float, part: tuple | None, free_usd: float | None) -> dict:
+def stopped(m: dict, o: dict, lost: float, part: tuple | None, hour: tuple | None, free_usd: float | None) -> dict:
     """An order of his that earns nothing now. `lost`: the dollars a day
     that its side must earn more, so that it is no drop any more."""
     side = o["side"]
@@ -313,7 +341,7 @@ def stopped(m: dict, o: dict, lost: float, part: tuple | None, free_usd: float |
         got, near = fill_up(m, v, sides), fill_up(m, v, sides, far=False)
         for one in (got, near):                       # the one near the limit first: it almost never fills
             if helps(one, free_usd):
-                return {"why": why, "fix": fill_steps(one), "gain": one["gain"], "risk": one["risk"]}
+                return {"why": why, "say": starts_words(hour).strip(), "fix": fill_steps(one), "gain": one["gain"], "risk": one["risk"]}
         if got is None:
             say = apart_words(v)
         else:
@@ -414,11 +442,17 @@ def back(m: dict, o: dict, now: float, hour: tuple | None, free_usd: float | Non
     """It stopped or earned less a short time ago, and earns again. Where
     a side is only just large enough, a small order keeps it that way."""
     v, target = now_of(m), m["term"]["target"]
-    thin = [k for k, q in v["have"].items() if q < (1.0 + SPARE) * target - EPS]
-    if hour is None or hour[0] >= 0.95 or not thin or v["short"]:
+    if hour is None or hour[0] >= 0.95 or v["short"]:
         return {"why": ""}                            # the mark on the row says that it earns again
+    # other people's shares can fill a side for half a minute: what it held when it was short last
+    low = {k: q for k, q in m["last_short"]().items() if q < target - EPS} if flickers(hour) else {}
+    v["have"] = {k: min(q, low.get(k, q)) for k, q in v["have"].items()}
+    thin = [k for k, q in v["have"].items() if q < (1.0 + SPARE) * target - EPS]
+    if not thin:
+        return {"why": ""}
     side = min(thin, key=v["have"].get)
-    why = (f"It earns now, but this market paid only {percent(hour[0])} of the last {span_words(hour[1])}: the {side} side has {count(v['have'][side])} shares and must have "
+    why = (f"{starts_words(hour)}When it stops, the {side} side has {count(v['have'][side])} shares, and it must have {count(target)}." if side in low else
+           f"It earns now, but this market paid only {percent(hour[0])} of the last {span_words(hour[1])}: the {side} side has {count(v['have'][side])} shares and must have "
            f"{count(target)}, so a small change stops it.")
     lost = (1.0 - hour[0]) * now                      # while the market does not pay
     for got in (fill_up(m, v, thin), fill_up(m, v, thin, far=False)):
@@ -483,18 +517,23 @@ def row(m: dict, side: str, was: float, now_s: float, pool_then: float | None = 
         if left["how"] == "cancelled":
             return {**out, "state": "yours"}
         return {**out, "state": "gone", **gone(m, side, was, left, own, free_usd)}
-    idle = [o for o in his if not o["pays"] and o.get("idle_ms") and now_s - o["idle_ms"] / 1000.0 >= IDLE_S]
+    idle = [o for o in his if not o["pays"] and o.get("idle_ms")]
+    part = hour() if idle else None
+    if not flickers(part):                            # one that starts and stops is no short gap
+        idle = [o for o in idle if now_s - o["idle_ms"] / 1000.0 >= IDLE_S]
     if idle:
         o = max(idle, key=lambda o: o["qty"])
-        return {**out, "state": "stopped", "since_ms": o["idle_ms"], "order": o["id"], **stopped(m, o, FULL * was - now, six(), free_usd)}
+        return {**out, "state": "stopped", "starts": flickers(part), "since_ms": o["idle_ms"], "order": o["id"],
+                **stopped(m, o, FULL * was - now, six(), part, free_usd)}
     if m["term"] is None or not all(o["pays"] for o in his):
         return None                                   # not known, or only just stopped
     o = max(his, key=lambda o: o["qty"])
-    if was - now >= MIN_DAY and now < FULL * was and lately < FULL * was:
+    if was - lately < MIN_DAY or lately >= FULL * was:
+        return None
+    part = hour()
+    if was - now >= MIN_DAY and now < FULL * was and not flickers(part):
         return {**out, "state": "less", "order": o["id"], **lower(m, o, was, now, pool_then, then, filled, free_usd)}
-    if was - lately >= MIN_DAY and lately < FULL * was:
-        return {**out, "state": "back", "order": o["id"], **back(m, o, now, hour(), free_usd)}
-    return None
+    return {**out, "state": "back", "starts": flickers(part), "order": o["id"], **back(m, o, now, part, free_usd)}
 
 
 def together(rows: list[dict]) -> list[dict]:

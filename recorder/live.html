@@ -1077,14 +1077,14 @@
   }
   function fixRow(r) {
     var c = el('div', 'spot'), top = el('div', 'pair'), low = el('div', 'pair'), nm = el('b', '', (r.group === 'States' ? r.name.replace('Democrat', 'Dem').replace('Republican', 'Rep') : r.name) + ' ');
-    var lost = r.was - r.now, w = el('p', 'why'), tag;
+    var lost = r.was - r.now, w = el('p', 'why'), again = r.state === 'back' && !r.starts, tag;     // "starts": somebody's shares come and go
     nm.appendChild(el('small', '', SHORT[r.group] == null ? r.group : SHORT[r.group]));
     top.appendChild(nm);
-    top.appendChild(el('span', 'money' + (lost >= 0.005 && r.state !== 'back' ? ' neg' : ''), r.state === 'back' ? money(r.now) + ' a day' : lost >= 0.005 ? '\u2212' + money(lost) + ' a day' : '$0 a day'));
+    top.appendChild(el('span', 'money' + (lost >= 0.005 && !again ? ' neg' : ''), again ? money(r.now) + ' a day' : lost >= 0.005 ? '\u2212' + money(lost) + ' a day' : '$0 a day'));
     low.appendChild(el('span', 'what', r.orders.map(function (o) { return (o.side === 'bid' ? 'Bid ' : 'Ask ') + exact(o.qty) + ' at ' + pc(o.price); }).join(' · ')));
-    if (r.state !== 'back' && r.was >= 0.005) low.appendChild(el('span', 'pct', money(r.was) + ' \u2192 ' + (r.now >= 0.005 ? money(r.now) : '$0')));
+    if (!again && r.was >= 0.005) low.appendChild(el('span', 'pct', money(r.was) + ' \u2192 ' + (r.now >= 0.005 ? money(r.now) : '$0')));
     c.appendChild(top); c.appendChild(low);
-    tag = r.state === 'stopped' ? ['bad', 'Earns nothing since ' + hm(r.since_ms)] : r.state === 'gone' ? ['warn', 'Gone at ' + hm(r.since_ms)] : r.state === 'back' ? ['ok', 'Earns again'] : ['warn', 'Earns less'];
+    tag = r.starts ? ['warn', 'Starts and stops'] : r.state === 'stopped' ? ['bad', 'Earns nothing since ' + hm(r.since_ms)] : r.state === 'gone' ? ['warn', 'Gone at ' + hm(r.since_ms)] : r.state === 'back' ? ['ok', 'Earns again'] : ['warn', 'Earns less'];
     c.appendChild(el('div', 'l3')).appendChild(el('span', 'tag ' + tag[0], tag[1]));
     if (r.why) { w.textContent = r.why; c.appendChild(w); }
     if (r.say) c.appendChild(el('p', 'say', r.say));
@@ -1133,7 +1133,7 @@
     $('fdelta').className = 'delta ' + (real ? 'neg' : 'good');
     $('flead').textContent = (d.best_day == null ? '' : 'Best 15 minutes of the past 6 hours: ' + money(d.best_day) + ' a day, at ' + hm(d.best_ms) + '. ')
       + d.earning + ' of ' + d.orders + ' orders earn.' + (d.ok ? '' : ' The data is not fresh, so nothing is judged now.') + (d.error ? ' ' + d.error : '');
-    var can = d.rows.filter(function (r) { return r.state !== 'back' && (r.fix.length || r.own); }), again = d.rows.filter(function (r) { return r.state === 'back'; });
+    var can = d.rows.filter(function (r) { return r.fix.length || r.own; }), again = d.rows.filter(function (r) { return r.state === 'back' && can.indexOf(r) < 0; });
     var not = d.rows.filter(function (r) { return can.indexOf(r) < 0 && r.state !== 'back'; }), sum = can.reduce(function (a, r) { return a + r.gain; }, 0);
     function group(title, side, list) {
       if (!list.length) return;
