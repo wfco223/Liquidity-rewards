@@ -25,7 +25,18 @@ order endpoints, so its rails hold: post-only (an order rests or is
 refused, it never trades on arrival), good-till-cancelled, the price
 sent as text, never through the other side, 0.1c to 99.9c, confirmed on
 the open list by the order's id, and never the exchange's change-order
-call, which has destroyed orders. What this file adds:
+call, which has destroyed orders.
+
+ONE ORDER TRADES AT ONCE: "Sell now" (for a short, "Buy back now") on the
+Shares tab (owner, 2026-12-21: "a quick option on its own tab for shares
+I own for doing what is best with it"). It is the rail of the sweep that
+he approved on 2026-09-14, and no more than that: his tap only, only
+shares that he has, never a price worse than the best one of the other
+people, and what that best order does not take rests at the same price.
+It is refused while an order of his own is in its way (the exchange does
+not let him trade with himself).
+
+What this file adds:
 
   * only the markets the recorder watches, and never econ;
   * the price step, the smallest size and whether the market is open come
@@ -56,6 +67,9 @@ from v3.orders import QTY_MAX, OrderDesk, is_vpn_refusal, snap_price
 from v3.scoring import Book
 
 from .live import label
+from .mine import fills_of
+from .shares import TAKER_FEE, taker_fee
+from .spots import pair_of
 from .terms import is_econ
 
 EPS = 1e-9
@@ -63,6 +77,7 @@ TICKET_S = 180.0              # a review is good for this long
 TICKETS_KEEP = 40
 HOLD_S = 60.0                 # after a placement with no clear answer
 LOOK_S = 10.0                 # how long the open list is looked at for it
+DEAL_S = 10.0                 # how long the trade record is looked at for a trade at once
 GONE_S = 8.0                  # how long a cancelled order is waited out
 LEAVING_S = 600.0             # the list can show a cancelled order for minutes
 READ_S, READ_TRIES = 8.0, 2   # a person waits: short reads, tried twice
@@ -94,6 +109,10 @@ def shares(q: float) -> str:
 
 def title_of(side: str, price: float, qty: float) -> str:
     return f"{'Bid' if side == 'bid' else 'Ask'} {shares(qty)} at {cents(price)}"
+
+
+def now_title(side: str, price: float, qty: float) -> str:
+    return f"{'Buy back' if side == 'bid' else 'Sell'} {shares(qty)} now at {cents(price)}"
 
 
 def no(note: str) -> dict:
@@ -164,6 +183,8 @@ class Look:
     asks: list
     mine: list
     net: float
+    fee: float = TAKER_FEE
+    other: float = 0.0            # what he has of the other party, in a race of two
 
 
 @dataclass
@@ -182,13 +203,15 @@ class Plan:
     does: str = ""
     notes: list = field(default_factory=list)
     stop: str = ""
+    price: float = 0.0            # a trade at once: the price and the shares, as they are now
+    qty: float = 0.0
 
 
 class Orders:
     """`near` is the running recorder as a tap may ask it (main.TapSide):
     watched(), book(slug), step(slug), estimate(slug, side, price, qty),
     market_of(order_id), changed_ago(slug), cancel_sent(order_id),
-    tapped(slug, side, price, qty, note), changed()."""
+    tapped(slug, side, price, qty, note), paid(slug), changed()."""
 
     def __init__(self, client, near, clock=None, sleep=None, say=None):
         self.client, self.near = client, near
@@ -230,6 +253,7 @@ class Orders:
             status = str(md.get("status") or "")
             got = {"at": self.clock(), "step": step,
                    "least": to_num(md.get("minimumTradeQty")) or 0.01,
+                   "fee": TAKER_FEE if md.get("feeCoefficient") is None else to_num(md["feeCoefficient"]),
                    "open": not md.get("closed") and status in ("", "MARKET_STATUS_OPEN")}
             self.markets[slug] = got
             return got
@@ -237,7 +261,7 @@ class Orders:
             step = self.near.step(slug)
             if not step:
                 raise
-            return {"at": 0.0, "step": step, "least": 0.01, "open": True}
+            return {"at": 0.0, "step": step, "least": 0.01, "fee": TAKER_FEE, "open": True}
 
     def _levels(self, slug: str) -> tuple[list, list]:
         """The recorder's live book; the public one when the feed is not sure."""
@@ -257,12 +281,25 @@ class Orders:
         m = self._market(slug)
         bids, asks = self._levels(slug)
         mine = self.client.open_orders()
-        p = self.client.positions().get(slug) or {}
-        net = to_num(p["netPositionDecimal"] if p.get("netPositionDecimal") is not None
-                     else p.get("netPosition"))
-        return Look(m["step"], m["least"], m["open"], bids, asks, mine, float(net or 0.0))
+        positions = self.client.positions()
+
+        def net(slug: str | None) -> float:
+            p = positions.get(slug) or {}
+            return float(to_num(p["netPositionDecimal"] if p.get("netPositionDecimal") is not None
+                                else p.get("netPosition")) or 0.0)
+        return Look(m["step"], m["least"], m["open"], bids, asks, mine, net(slug), m["fee"], net(pair_of(slug)))
 
     # -- what the order is -------------------------------------------------------
+    @staticmethod
+    def _held(slug: str, side: str, look: Look) -> tuple[float, list]:
+        """The shares that an order on `side` can take out, and his orders
+        that already offer them. Each order there that does not clearly open
+        something counts as one: with a doubt, fewer shares are free."""
+        bid = side == "bid"
+        return (max(-look.net, 0.0) if bid else max(look.net, 0.0),
+                [o for o in look.mine if o["market"] == slug and o["side"] == ("BUY" if bid else "SELL")
+                 and o["intent"] != (BUY_LONG if bid else BUY_SHORT)])
+
     def _plan(self, slug: str, side: str, price: float, qty: float, look: Look) -> Plan:
         bid = side == "bid"
         own, other = (look.bids, look.asks) if bid else (look.asks, look.bids)
@@ -280,14 +317,9 @@ class Orders:
         # what it does: closes what he holds, when that much is free, else opens
         plan = Plan()
         opening, closing = (BUY_LONG, SELL_SHORT) if bid else (BUY_SHORT, SELL_LONG)
-        held = max(-look.net, 0.0) if bid else max(look.net, 0.0)
-        # each order on this side that does not clearly open something counts
-        # as offering what he holds: with a doubt, fewer shares are free
-        offers = [o for o in look.mine if o["market"] == slug and o["side"] == ("BUY" if bid else "SELL")
-                  and o["intent"] != opening]
-        offered = sum(o["size"] for o in offers)
+        held, offers = self._held(slug, side, look)
         leaving = [o for o in offers if self._leaving(o["id"])]
-        free = held - offered
+        free = held - sum(o["size"] for o in offers)
         if held > EPS and qty <= free + EPS:
             plan.kind = closing
         elif held > EPS and leaving and qty <= free + sum(o["size"] for o in leaving) + EPS:
@@ -305,6 +337,9 @@ class Orders:
             SELL_LONG: f"If all of it fills, you sell {count(qty)} of your {shares(held)} for {amount}.",
             SELL_SHORT: f"If all of it fills, you buy back {count(qty)} of the {shares(held)} that you are "
                         f"short, for {amount}."}[plan.kind]
+
+        if plan.kind == BUY_SHORT and look.other < -EPS:
+            plan.does += " " + self._locks(slug, price, min(qty, -look.other))
 
         # what he must see before he taps
         if held > EPS and plan.kind != closing:
@@ -327,6 +362,65 @@ class Orders:
             plan.notes.append(f"You already have {'a bid' if bid else 'an ask'} for {shares(same)} at this price.")
         return plan
 
+    def _locks(self, slug: str, price: float, n: float) -> str:
+        """An ask that makes him short both parties of a race: at most one
+        of them can win, so the two prices together are his."""
+        try:
+            paid = self.near.paid(pair_of(slug))
+        except Exception:  # noqa: BLE001 — information, never a gate
+            paid = None
+        text = f"You are short {shares(n)} of the other party too, and at most one party can win"
+        if paid is None:
+            return text + "."
+        keeps = (paid + price - 1.0) * n
+        return f"{text}: the two together {'lock in a gain' if keeps >= 0 else 'lock in a loss'} of {usd(abs(keeps))}."
+
+    def _plan_now(self, slug: str, side: str, qty: float, look: Look) -> Plan:
+        """He trades shares that he has, at once, with the best order of
+        the other people: at its price, and no more than it takes. An ask
+        sells what he holds, a bid buys back what he is short."""
+        bid = side == "bid"
+        do, word = ("buy back", "ask") if bid else ("sell", "bid")
+        held, offers = self._held(slug, side, look)
+        if not look.open:
+            return Plan(stop="The exchange does not have this market open.")
+        if held < 0.005:
+            return Plan(stop=f"You have no shares here to {do} now.")
+        if qty > held - sum(o["size"] for o in offers) + EPS:
+            if not offers:
+                return Plan(stop=f"You have only {shares(held)} here now. Look at the Shares tab again.")
+            o = offers[0]
+            return Plan(stop=("Your cancel is not complete: the exchange still lists" if self._leaving(o["id"]) else
+                              "These shares are in") + f" your {side} for {shares(o['size'])} at {cents(o['price'])}. "
+                             + ("Try again in one minute." if self._leaving(o["id"]) else "Cancel it first."))
+        own = [o for o in look.mine if o["market"] == slug and o["side"] == ("SELL" if bid else "BUY")
+               and not self._leaving(o["id"])]
+        others = [(p, q - sum(o["size"] for o in own if abs(o["price"] - p) < EPS))
+                  for p, q in (look.asks if bid else look.bids)]
+        others = [x for x in others if x[1] >= 0.01 - EPS]
+        if not others:
+            return Plan(stop=f"There is no {word} of another person in this market now.")
+        price, size = others[0]
+        way = [o for o in own if (o["price"] <= price + EPS if bid else o["price"] >= price - EPS)]
+        if way:
+            return Plan(stop=f"Your own {word} for {shares(way[0]['size'])} at {cents(way[0]['price'])} is in the way: "
+                             f"you cannot trade with yourself. Cancel it first.")
+        n = min(qty, math.floor(size * 100 + 1e-6) / 100)
+        if n < look.least - EPS:
+            return Plan(stop=f"The smallest order in this market is {shares(look.least)}.")
+        plan = Plan(kind=SELL_SHORT if bid else SELL_LONG, price=price, qty=n)
+        amount, fee = price * n, taker_fee(price, n, look.fee)
+        plan.does = (f"You pay {usd(amount)} and a fee of about {usd(fee)}." if bid else
+                     f"You get about {usd(amount - fee)}: {usd(amount)} less a fee of about {usd(fee)}.")
+        if n < qty - EPS:
+            plan.notes.append(f"The best {word} takes only {shares(n)} of your {shares(qty)} now.")
+        rests = sum(o["size"] for o in look.mine if bid and o["market"] == pair_of(slug) and o["side"] == "SELL"
+                    and not self._leaving(o["id"]))
+        if rests:
+            plan.notes.append(f"Your ask for {shares(rests)} on the other party still rests. Cancel it too, or it "
+                              f"makes you short there.")
+        return plan
+
     def _reward(self, slug: str, side: str, price: float, qty: float) -> tuple[str, str]:
         """The reward in one line (the average over time, his choice of
         2026-12-21), and why, when the order would earn nothing now."""
@@ -347,6 +441,50 @@ class Orders:
         return line, "" if e["now"] > 0 or not e.get("why") else f"It earns nothing now: {e['why']}."
 
     # -- his taps ------------------------------------------------------------------
+    def review_now(self, slug, side, qty) -> dict:
+        """The review of a trade at once: shares that he has, at the best
+        price of the other people."""
+        slug, side, q = str(slug or "").strip(), str(side or "").strip().lower(), number(qty)
+        if side not in ("bid", "ask") or q is None:
+            return no("Choose the shares on the Shares tab.")
+        if is_econ(slug) or not self.allowed(slug):
+            return no("This page does not place orders in this market.")
+        q = math.floor(q * 100 + 1e-6) / 100
+        if q > QTY_MAX:
+            return no(f"The most for one order is {shares(QTY_MAX)}.")
+        try:
+            look = self._look(slug)
+        except Exception as e:  # noqa: BLE001
+            return no(unread(e))
+        plan = self._plan_now(slug, side, q, look)
+        if plan.stop:
+            return no(plan.stop)
+        try:
+            paid = self.near.paid(slug)
+        except Exception:  # noqa: BLE001 — information, never a gate
+            paid = None
+        lines = [plan.does]
+        if paid is not None:
+            net = (paid - plan.price if side == "bid" else plan.price - paid) * plan.qty - taker_fee(
+                plan.price, plan.qty, look.fee)
+            lines.append(f"Against your price of {cents(paid)}: {'−' if net < 0 else '+'}{usd(abs(net))}.")
+        return {**self._ticket(slug, side, plan.price, plan.qty, plan.kind, True),
+                "title": now_title(side, plan.price, plan.qty), "go": "Buy back now" if side == "bid" else "Sell now",
+                "lines": lines, "notes": [*plan.notes, "This order trades at once."]}
+
+    def _ticket(self, slug: str, side: str, price: float, qty: float, kind: str, now: bool) -> dict:
+        ticket = secrets.token_urlsafe(16)
+        with self.lock:
+            for old in [k for k, t in self.tickets.items() if not t.busy]:
+                if len(self.tickets) < TICKETS_KEEP:
+                    break
+                del self.tickets[old]                 # the oldest first
+            self.tickets[ticket] = Ticket(self.clock(), {"slug": slug, "side": side, "price": price, "qty": qty,
+                                                         "kind": kind, "now": now})
+        group, name = label(slug)
+        return {"ok": True, "state": "review", "ticket": ticket, "good_s": TICKET_S, "slug": slug,
+                "market": f"{name} ({group})", "side": side, "price": price, "qty": qty}
+
     def review(self, slug, side, price_cents, qty) -> dict:
         slug, side = str(slug or "").strip(), str(side or "").strip().lower()
         c, q = number(price_cents), number(qty)
@@ -392,19 +530,8 @@ class Orders:
         reward, why = self._reward(slug, side, price, q)
         if why:
             notes.append(why)
-        ticket = secrets.token_urlsafe(16)
-        with self.lock:
-            for old in [k for k, t in self.tickets.items() if not t.busy]:
-                if len(self.tickets) < TICKETS_KEEP:
-                    break
-                del self.tickets[old]                 # the oldest first
-            self.tickets[ticket] = Ticket(self.clock(), {"slug": slug, "side": side, "price": price,
-                                                         "qty": q, "kind": plan.kind})
-        group, name = label(slug)
-        return {"ok": True, "state": "review", "ticket": ticket, "good_s": TICKET_S, "slug": slug,
-                "market": f"{name} ({group})", "side": side, "price": price, "qty": q,
-                "title": title_of(side, price, q),
-                "lines": [x for x in (plan.does, reward) if x], "notes": notes}
+        return {**self._ticket(slug, side, price, q, plan.kind, False), "title": title_of(side, price, q),
+                "go": "Place order", "lines": [x for x in (plan.does, reward) if x], "notes": notes}
 
     def place(self, ticket) -> dict:
         with self.lock:
@@ -438,9 +565,11 @@ class Orders:
             answer = {**answer, "final": True}
             with self.lock:
                 t.answer, t.busy, self.sending = answer, False, False
-        self.say(f"order tap: {title_of(o['side'], o['price'], o['qty'])} in {o['slug']}: {answer['state']}")
+        title = (now_title if o["now"] else title_of)(o["side"], o["price"], o["qty"])
+        self.say(f"order tap: {title} in {o['slug']}: {answer['state']}")
+        # one that rests shows itself in his list, and a trade at once in the trade record
         self._tell(lambda: self.near.tapped(o["slug"], o["side"], o["price"], o["qty"], answer["note"])
-                   if answer["state"] != "placed" else None)
+                   if not (answer["state"] == "placed" or o["now"] and answer["ok"]) else None)
         self._tell(self.near.changed)
         return answer
 
@@ -479,6 +608,8 @@ class Orders:
 
     def handle(self, op: str, body: dict) -> dict:
         """One order call of the page (recorder/live.py checked who asks)."""
+        if op == "review" and body.get("now") is True:
+            return self.review_now(body.get("slug"), body.get("side"), body.get("qty"))
         if op == "review":
             return self.review(body.get("slug"), body.get("side"), body.get("price"), body.get("qty"))
         if op == "place":
@@ -511,6 +642,8 @@ class Orders:
             look = self._look(slug)
         except Exception as e:  # noqa: BLE001
             return no(unread(e))
+        if o["now"]:
+            return self._send_now(o, look)
         plan = self._plan(slug, side, price, qty, look)
         if plan.stop:
             return no(plan.stop + NOTHING_SENT)
@@ -545,6 +678,88 @@ class Orders:
                             f"{title_of(side, landed['price'], landed['size'])}."}
         self.holds[key] = self.clock()
         return {"ok": False, "state": "unknown", "id": "", "note": self._unclear()}
+
+    def _send_now(self, o: dict, look: Look) -> dict:
+        """The trade at once. He gets the price that he read or a better
+        one, for all the shares that he read, or nothing is sent."""
+        slug, side, price, qty = o["slug"], o["side"], o["price"], o["qty"]
+        key, buy = (slug, side), side == "bid"
+        word = "ask" if buy else "bid"
+        plan = self._plan_now(slug, side, qty, look)
+        if plan.stop:
+            return no(plan.stop + NOTHING_SENT)
+        if plan.price > price + EPS if buy else plan.price < price - EPS:
+            return no(f"The best {word} is {cents(plan.price)} now, which is worse than you read.{NOTHING_SENT} "
+                      f"Look at it again.")
+        if plan.qty < qty - EPS:
+            return no(f"The best {word} takes only {shares(plan.qty)} now.{NOTHING_SENT} Look at it again.")
+        price = plan.price
+        before, sent_ms = {x["id"] for x in look.mine}, int(self.clock() * 1000)
+        last = self.client.last
+        last.sent, last.error = False, None
+        self.at_hand[slug] = Book(tuple(look.bids), tuple(look.asks), look.step, self.clock())
+        r = None
+        try:
+            r = self.desk.place_resting(slug, "BUY" if buy else "SELL", price, qty, intent=plan.kind,
+                                        initiator="owner", verify=False, taker="sweep")
+        except Exception as e:  # noqa: BLE001 — an answer that cannot be read is not a refusal
+            last.error = e
+        finally:
+            self.at_hand.pop(slug, None)
+        if not last.sent:
+            return no(f"{r.note if r is not None else 'The order was not sent'}.{NOTHING_SENT}")
+        status = getattr(last.error, "status", None)
+        if status is not None and 400 <= status < 500 and status != 408:
+            return no(refusal(last.error, "the order") + " Nothing was traded.")
+        oid = r.order_id if r is not None and r.ok else ""
+        return self._dealt(key, oid, price, qty, before, sent_ms, r.filled if oid else None)
+
+    def _dealt(self, key: tuple, oid: str, price: float, qty: float, before: set, sent_ms: int,
+               said: float | None) -> dict:
+        """What a trade at once did: the exchange's own answer, its trade
+        record, and the open list for the part that rests. With no order
+        id (a lost answer) it is found by the market, the side and the time."""
+        (slug, side), buy = key, key[1] == "bid"
+        did = "Bought back" if buy else "Sold"
+        got, rests, state = said or 0.0, 0.0, ""
+        end, wait = self.clock() + DEAL_S, 0.5
+        while got < qty - 0.005 and got + rests < qty - 0.005:
+            try:
+                rows = fills_of(self.client.recent_trades(limit=50), {oid} if oid else ())
+                got = max(got, sum(f["qty"] for f in rows if f["s"] == slug and f["side"] == side and (
+                    f["id"] == oid if oid else f["taker"] and f["ms"] >= sent_ms - 5000)))
+                rests = sum(x["size"] for x in self.client.open_orders()
+                            if (x["id"] == oid if oid else x["id"] not in before and x["market"] == slug
+                                and x["side"] == ("BUY" if buy else "SELL") and abs(x["price"] - price) < EPS))
+            except Exception:  # noqa: BLE001 — read again until the time is up
+                pass
+            if got + rests >= qty - 0.005 or self.clock() >= end:
+                break
+            self.sleep(wait)
+            wait = min(wait * 2, 3.0)
+        got = round(got, 2)
+        if got >= qty - 0.005:
+            return {"ok": True, "state": "filled", "id": oid, "note": f"{did} {shares(qty)} at {cents(price)}."}
+        if rests > EPS:
+            return {"ok": True, "state": "part", "id": oid,
+                    "note": (f"{did} {count(got)} of {shares(qty)} at {cents(price)}. " if got else
+                             f"The best {'ask' if buy else 'bid'} was gone, so nothing traded at once. ")
+                            + f"{shares(rests)} rest as {'a bid' if buy else 'an ask'} at {cents(price)}."}
+        if got:
+            return {"ok": True, "state": "part", "id": oid,
+                    "note": f"{did} {count(got)} of {shares(qty)} at {cents(price)}. The exchange does not show the "
+                            f"other part. Look at the Shares tab in one minute."}
+        if oid:
+            try:
+                state = self.client.order_state(oid)
+            except Exception:  # noqa: BLE001
+                state = ""
+        if state.endswith(("REJECTED", "CANCELED", "CANCELLED", "EXPIRED")):
+            return {**no("The exchange took the order and then removed it. Nothing was traded."), "id": oid}
+        self.holds[key] = self.clock()
+        return {"ok": False, "state": "unknown", "id": oid,
+                "note": "The exchange gave no clear answer. The trade can still show. Look at the Shares tab in one "
+                        "minute, before you try again."}
 
     def _settle(self, key: tuple, oid: str, qty: float, resting: float) -> dict:
         """The exchange took the order, but the open list does not show all

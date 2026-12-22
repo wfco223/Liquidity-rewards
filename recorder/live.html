@@ -69,7 +69,8 @@
   #keybox form { display: flex; gap: 6px; }
   #keybox input { flex: 1; min-width: 0; }
   .tabs { display: flex; gap: 6px; margin: 10px 0 0; }
-  .tabs button { flex: 1; padding: 8px 6px; }
+  .tabs button { flex: 1 1 auto; padding: 8px 3px; font-size: 14.5px; white-space: nowrap; }
+  .tabs small { display: inline-block; min-width: 17px; margin-left: 3px; border-radius: 9px; padding: 0 5px; font-size: 11.5px; line-height: 17px; font-weight: 700; background: var(--accent); color: var(--on); }
   section[hidden] { display: none; }
   .lead { margin: 12px 0 8px; font-size: 14px; line-height: 1.45; }
   .lead b { font-weight: 600; }
@@ -130,6 +131,12 @@
   .cx { margin-top: 8px; min-height: 36px; font-size: 14px; touch-action: manipulation; }
   .cx.sure { border-color: var(--bad); color: var(--bad); font-weight: 600; }
   .tapped .name { white-space: normal; } .tapped .name small { display: block; }
+  /* the shares he owns: each way out is one button, the better one filled */
+  .way { display: block; width: 100%; margin-top: 8px; padding: 9px 12px; text-align: left; touch-action: manipulation; }
+  .way b { display: block; font-weight: 600; } .way span { display: block; font-size: 13px; color: var(--dim); margin-top: 1px; }
+  .way.go { background: var(--accent); border-color: var(--accent); color: var(--on); } .way.go span { color: var(--on); opacity: .88; }
+  .way:disabled { opacity: .55; }
+  @media (max-width: 374px) { .tabs { gap: 4px; } .tabs button { font-size: 13.5px; padding: 8px 2px; } .tabs small { margin-left: 2px; padding: 0 4px; } }
 </style>
 </head>
 <body>
@@ -150,6 +157,7 @@
     <button type="button" id="tabb-rest" class="on" role="tab" aria-selected="true">Where to rest</button>
     <button type="button" id="tabb-live" role="tab" aria-selected="false">Live</button>
     <button type="button" id="tabb-mine" role="tab" aria-selected="false">My orders</button>
+    <button type="button" id="tabb-own" role="tab" aria-selected="false">Shares<small id="hcount" hidden></small></button>
   </div>
 
   <section id="tab-rest">
@@ -205,6 +213,12 @@
       "Filled" comes from the trade record of the exchange. "Left the list" means that the order was cancelled outside this page, or that the exchange removed it.
       This history is kept on the server only. <span id="mkeep">A new deployment starts it again.</span>
     </footer>
+  </section>
+
+  <section id="tab-own" hidden>
+    <p class="lead" id="hlead">Waiting for the first read of your shares.</p>
+    <div class="card" id="held"><div class="empty">No data yet.</div></div>
+    <footer id="hfoot"></footer>
   </section>
 
   <section id="tab-live" hidden>
@@ -273,7 +287,7 @@
   var POLL_MS = 1000, TRADES_SHOWN = 10, TRADES_MAX = 300;
   var S = { v: null, boot: null, markets: {}, labels: {}, trades: [], group: '', sort: 'name', paused: false,
             showAll: false, open: null, fails: 0, key: '', timer: null, busy: false, lastOk: 0, dirty: true,
-            tab: 'rest', stake: 100, rside: 'bid', kind: 'pays', stable: true, lowOut: false, rsort: 'ev', win: '6h', spots: null, spotsAt: 0, spotsBusy: false, rAll: false, mineAt: 0, mineBusy: false, mine: null };
+            tab: 'rest', stake: 100, rside: 'bid', kind: 'pays', stable: true, lowOut: false, rsort: 'ev', win: '6h', spots: null, spotsAt: 0, spotsBusy: false, rAll: false, mineAt: 0, mineBusy: false, mine: null, ownAt: 0, ownBusy: false, own: null };
   try { S.key = localStorage.getItem('dash_key') || ''; S.stake = parseFloat(localStorage.getItem('rec_stake')) || 100;
     if (localStorage.getItem('rec_side') === 'ask') S.rside = 'ask'; } catch (e) {}
 
@@ -489,7 +503,7 @@
   // ---- an order from the page (recorder/orders.py) --------------------------
   // Two taps: "Review order" reads and answers with the exact order and a ticket; "Place order" sends the
   // ticket. The server places a ticket one time, however often it is asked, so a lost answer is asked again.
-  var O = { on: false, most: 0, side: 'bid', set: false, book: null, ticket: '', busy: false, cx: {} };
+  var O = { on: false, most: 0, side: 'bid', set: false, book: null, ticket: '', busy: false, cx: {}, quick: false, now: false };
 
   function tap(op, body) {
     var ctl = new AbortController(), t = setTimeout(function () { ctl.abort(); }, 30000);
@@ -532,7 +546,7 @@
     put(p, S.stake / Math.max(O.side === 'bid' ? p : 1 - p, 0.001));
   }
   function openOrder(pre) {
-    O.book = null; O.set = false; O.ticket = '';
+    O.book = null; O.set = false; O.ticket = ''; O.quick = O.now = false;
     $('order').hidden = !O.on;
     document.querySelector('.panel').className = O.on ? 'panel trades' : 'panel';
     tell($('osaid'), O.busy ? 'Another order is on its way to the exchange.' : '');
@@ -541,18 +555,31 @@
     if (pre && pre.price > 0) put(pre.price, pre.qty);
     part('edit');
   }
+  // from the Shares tab the review starts by itself: one tap there, one tap here
+  function quick(r, way, now) {
+    openBook(way === r.pair ? r.other.s : r.s, function (box) { ownFacts(box, r); }, { side: way.side, price: way.price, qty: way.qty });
+    O.quick = true; O.now = now;
+    if (O.busy) { part(''); return; }
+    review();
+  }
   function review() {
     if (O.busy) return;
     var slug = S.open, n = $('oqty').value.trim();
     if (/^\d{1,3}(,\d{3})+(\.\d*)?$/.test(n)) n = n.replace(/,/g, '');      // 1,500 is 1500. A price is sent as it is typed
     if (document.activeElement) document.activeElement.blur();      // the phone's keyboard goes away: the review needs the room
     busy(true); O.ticket = '';
+    if (O.quick) part('');
     tell($('osaid'), 'Reading the market, your orders and your position…');
-    tap('review', { slug: slug, side: O.side, price: $('oprice').value.trim(), qty: n }).then(function (d) {
+    tap('review', O.now ? { slug: slug, side: O.side, qty: n, now: true } : { slug: slug, side: O.side, price: $('oprice').value.trim(), qty: n }).then(function (d) {
       busy(false);
       if (S.open !== slug) return;
-      if (!d.ok) { tell($('osaid'), d.note || 'No answer from the server. Nothing was sent. Try again.', 'bad'); return; }
+      if (!d.ok) {
+        if (!O.now) part('edit');
+        tell($('osaid'), d.note || 'No answer from the server. Nothing was sent. Try again.', 'bad');
+        return;
+      }
       O.ticket = d.ticket;
+      $('oplace').textContent = d.go || 'Place order';
       $('otitle').textContent = d.title;
       $('omarket').textContent = d.market;
       var box = $('olines'); box.replaceChildren();
@@ -579,10 +606,10 @@
         }
         var unsure = !d.final && (asked > 1 || d.state === 'lost' || d.state === 'sending');
         busy(false);
-        if (S.open === slug) part('edit');
+        if (S.open === slug) part(O.quick ? '' : 'edit');
         if (unsure) answer(slug, 'There is no clear answer. Look at My orders before you place it again.', 'see');
         else answer(slug, d.note, how(d));
-        S.mineAt = 0;
+        S.mineAt = S.ownAt = 0;
       });
     })();
   }
@@ -594,8 +621,9 @@
     if (on === O.on) return;
     O.on = on;
     if (S.open) { openOrder(); book(); }
-    if (S.mine) drawMine(S.mine);
+    redraw();
   }
+  function redraw() { if (S.mine) drawMine(S.mine); if (S.own) drawOwn(S.own); }
   function cancelButton(r) {
     var b = el('button', 'cx'), now = O.cx[r.id];
     b.type = 'button';
@@ -606,15 +634,15 @@
       e.stopPropagation();
       if (O.cx[r.id] !== 'sure') {
         O.cx[r.id] = 'sure';
-        setTimeout(function () { if (O.cx[r.id] === 'sure') { delete O.cx[r.id]; drawMine(S.mine); } }, 5000);
-        drawMine(S.mine);
+        setTimeout(function () { if (O.cx[r.id] === 'sure') { delete O.cx[r.id]; redraw(); } }, 5000);
+        redraw();
         return;
       }
-      O.cx[r.id] = 'busy'; drawMine(S.mine);
+      O.cx[r.id] = 'busy'; redraw();
       tap('cancel', { id: r.id }).then(function (d) {
         delete O.cx[r.id];
         answer(r.s, d.note || 'No answer from the server. Look again in one minute.', how(d));
-        drawMine(S.mine); getMine();
+        redraw(); if (S.tab === 'own') getOwn(); else getMine();
       });
     });
     return b;
@@ -752,6 +780,7 @@
   function drawSpots() {
     var d = S.spots, box = $('spots');
     if (!d) return;
+    if (d.loose != null) loose(d.loose);
     var t = d.terms || {};
     if (!t.markets) {
       $('rlead').textContent = t.error ? 'The reward terms did not load.' : 'Waiting for the reward terms.';
@@ -921,15 +950,105 @@
     $('mevents').replaceChildren(frag);
   }
 
+  // ---- my shares: what is best to do with them (recorder/shares.py) ---------
+  function getOwn() {
+    S.ownBusy = true;
+    ask('/live/shares.json').then(function (d) { S.ownBusy = false; S.ownAt = Date.now(); drawOwn(d); }).catch(function (e) {
+      S.ownBusy = false; S.ownAt = Date.now() - 2000;
+      if (String(e && e.message) === 'HTTP 404') $('hlead').textContent = 'Your shares are not on. The server shows them only when a page key (DASH_PASSWORD) is set and the exchange keys are set.';
+    });
+  }
+  function loose(n) { $('hcount').hidden = !n; $('hcount').textContent = n || ''; }
+  function exact(x) { return x >= 1000 ? Math.round(x).toLocaleString('en-US') : String(Math.round(x * 100) / 100); }
+  function plus(x) { return (x <= -0.005 ? '\u2212' : '+') + money(Math.abs(x)); }
+  function sure(w) { return w.avg_day == null ? w.est_day : Math.min(w.avg_day, w.est_day); }     // the reward, as on the first tab
+  function word(w) { return w.side === 'bid' ? 'bid ' : 'ask '; }
+  function wayButton(r, k, best) {
+    var w = r[k], now = k === 'now', b = el('button', 'way' + (best ? ' go' : '')), pay = now ? 0 : sure(w);
+    b.type = 'button'; b.disabled = !O.on;
+    b.appendChild(el('b', '', now ? (r.long ? 'Sell ' : 'Buy back ') + (w.qty < r.free || w.qty < r.qty ? exact(w.qty) + ' ' : '') + 'now at ' + pc(w.price)
+      : (k === 'pair' ? 'Other party: ' : 'Exit order: ') + word(w) + exact(w.qty) + ' at ' + pc(w.price)));
+    b.appendChild(el('span', '', now ? (w.gain == null ? 'You get ' + money(w.usd) + ', the fee is off' : plus(w.gain) + ', the fee included')
+      : (w.gain == null ? (k === 'pair' ? 'Out' : 'You get ' + money(w.usd)) : plus(w.gain)) + ' when it fills · ' + (pay >= 0.00005 ? 'earns ' + fine(pay, 4) + ' a day' : 'earns nothing now')));
+    b.addEventListener('click', function (e) { e.stopPropagation(); quick(r, w, now); });
+    return b;
+  }
+  function ownRow(r) {
+    var c = el('div', 'spot'), top = el('div', 'pair'), low = el('div', 'pair'), nm = el('b', '', r.name + ' ');
+    nm.appendChild(el('small', '', r.group));
+    top.appendChild(nm); top.appendChild(el('span', 'money', (r.long ? '' : 'short ') + exact(r.qty)));
+    low.appendChild(el('span', 'what', [r.paid == null ? '' : (r.long ? 'Paid ' : 'Sold at ') + pc(r.paid), r.bid == null ? '' : 'bid ' + pc(r.bid), r.ask == null ? '' : 'ask ' + pc(r.ask)].filter(Boolean).join(' · ')));
+    low.appendChild(el('span', 'pct', 'worth ' + money(r.worth)));
+    c.appendChild(top); c.appendChild(low);
+    if (!r.known) { c.appendChild(el('div', 'l3', 'The recorder does not watch this market. Use the app of the exchange.')); return c; }
+    if (r.locked > 0) c.appendChild(el('div', 'l3', exact(r.locked) + ' locked in: you are short ' + r.other.name + ' too, and at most one party can win.'));
+    r.orders.forEach(function (o) {
+      var there = o.s !== r.s, best = there ? r.other.ask : r.long ? r.ask : r.bid, off = best == null ? 0 : Math.abs(o.price - best), l = el('div', 'l3');
+      l.appendChild(el('span', 'tag ' + (o.pays ? 'ok' : 'warn'), (there ? 'Other party' : 'Exit order') + ' rests'));
+      l.appendChild(document.createTextNode(' ' + word(o) + exact(o.qty) + ' at ' + pc(o.price) + (there ? ' on ' + r.other.name : '') + ' · ' + (o.pays ? 'earns ' + fine(o.est_day, 4) + ' a day' : 'earns nothing: ' + o.why) + (off > 0.0005 ? ' · ' + pc(off) + ' behind the best price' : '')));
+      c.appendChild(l);
+      if (O.on) c.appendChild(cancelButton({ id: o.id, s: o.s }));
+    });
+    if (r.better) {
+      var bw = r[r.better], bl = el('div', 'l3');
+      bl.appendChild(el('span', 'tag warn', 'Better now'));
+      bl.appendChild(document.createTextNode(' ' + word(bw) + exact(bw.qty) + ' at ' + pc(bw.price) + (r.better === 'pair' ? ' on ' + r.other.name : '') + ': ' + (bw.gain == null ? '' : plus(bw.gain) + ' when it fills, ') + (sure(bw) >= 0.00005 ? 'earns ' + fine(sure(bw), 4) + ' a day' : 'earns nothing now') + '. Cancel the order above first.'));
+      c.appendChild(bl);
+    }
+    var can = { rest: r.rest && r.free > 0, pair: r.pair && r.free > 0, now: r.now && r.now.qty > 0 && !r.now.thin && !r.now.in_way.length };
+    ['rest', 'pair', 'now'].sort(function (a, b) { return (b === r.best) - (a === r.best); }).forEach(function (k) { if (can[k]) c.appendChild(wayButton(r, k, k === r.best)); });
+    if (r.now && !can.now && r.locked < r.qty) {
+      var w = r.now.in_way[0], at = pc(r.now.price), what = w ? 'your own ' + word(w) + 'for ' + exact(w.qty) + ' at ' + pc(w.price) + ' is in the way. Cancel it first.'
+        : r.now.thin ? 'only ' + exact(r.now.size) + (r.long ? ' bid' : ' offered') + ' there.' : 'cancel your exit order first.';
+      c.appendChild(el('div', 'l3', (r.long ? 'To sell' : 'To buy back') + ' now at ' + at + ': ' + what + (r.best === 'now' ? ' It is the better choice now.' : '')));
+    }
+    c.addEventListener('click', function () { openBook(r.s, function (box) { ownFacts(box, r); }, r.rest && r.free > 0 ? r.rest : { side: r.side }); });
+    return c;
+  }
+  function ownFacts(box, r) {
+    var t = el('div', 'facts'), add = function (k, v) { t.appendChild(el('span', '', k)); t.appendChild(el('b', '', v)); }, n = r.now;
+    add(r.long ? 'Shares' : 'Shares, short', exact(r.qty));
+    if (r.paid != null) add(r.long ? 'You paid' : 'You sold at', pc(r.paid) + ' = ' + money(r.paid * r.qty));
+    [r.rest, r.pair].forEach(function (w, i) {
+      if (!w) return;
+      add(i ? 'Other party' : 'Exit order', word(w) + exact(w.qty) + ' at ' + pc(w.price) + (w.front ? ', first in line' : ''));
+      add('When it fills', w.gain == null ? (i ? 'you are out' : 'you get ' + money(w.usd)) : plus(w.gain));
+      add('Reward while it rests', sure(w) >= 0.00005 ? fine(sure(w), 4) + ' a day' : 'nothing now');
+      if (w.fill_day > 0) add('Time until it fills', 'about ' + (w.fill_day >= 1 ? Math.max(Math.round(24 / w.fill_day), 1) + ' h' : Math.round(1 / w.fill_day) + (Math.round(1 / w.fill_day) === 1 ? ' day' : ' days')));
+    });
+    if (n && !n.thin) add((r.long ? 'Sell' : 'Buy back') + ' now', pc(n.price) + (n.gain == null ? '' : ', ' + plus(n.gain)) + (n.fee >= 0.005 ? ' (fee about ' + money(n.fee) + ')' : ''));
+    if (r.edge_day != null) {
+      if (r.money_day >= 0.00005) add('Cost of the money', fine(r.money_day, 4) + ' a day');
+      add(n.thin ? 'Best order against leaving now' : 'Best order against now', (r.edge_day < 0 ? '\u2212' : '+') + fine(Math.abs(r.edge_day), 4) + ' a day');
+    }
+    box.appendChild(t);
+    if (r.pair) para(box, 'dimp', ['Other party: short both parties, at most one of them can win. The two prices together, less $1, are yours.']);
+  }
+  function drawOwn(d) {
+    S.own = d;
+    var lead = $('hlead'), frag = document.createDocumentFragment(), n = d.rows.length;
+    loose(d.rows.filter(function (r) { return r.free > 0; }).length);
+    lead.replaceChildren();
+    if (!d.read_at_ms) lead.textContent = d.error || 'Waiting for the first read of your shares.';
+    else {
+      if (n) lead.appendChild(el('b', '', money(d.in_shares) + ' in shares'));
+      lead.appendChild(document.createTextNode((n ? '' : 'You have no shares now') + (d.free_usd == null ? '' : ' · ' + money(d.free_usd) + ' free') + '. Read at ' + clock(d.read_at_ms) + '.' + (d.error ? ' ' + d.error : '')));
+    }
+    d.rows.forEach(function (r) { frag.appendChild(ownRow(r)); });
+    if (!n) frag.appendChild(el('div', 'empty', d.read_at_ms ? 'When an order fills, its shares are here.' : 'No data yet.'));
+    $('held').replaceChildren(frag);
+    $('hfoot').textContent = n ? 'The filled button is the best choice now, by expected value: the reward and the price of an order that rests, against the money that you get at once. A trade at once pays the fee of the exchange. Nothing goes out before your second tap. These are estimates.' : '';
+  }
+
   function setTab(name) {
     S.tab = name;
-    ['rest', 'live', 'mine'].forEach(function (k) {
+    ['rest', 'live', 'mine', 'own'].forEach(function (k) {
       $('tab-' + k).hidden = k !== name;
       $('tabb-' + k).className = k === name ? 'on' : '';
       $('tabb-' + k).setAttribute('aria-selected', k === name ? 'true' : 'false');
     });
     if (!S.fails) $('sub').hidden = name !== 'live';
-    if (name === 'rest') getSpots(); else if (name === 'mine') getMine(); else layout();
+    if (name === 'rest') getSpots(); else if (name === 'mine') getMine(); else if (name === 'own') getOwn(); else layout();
   }
   function press(id, on) { $(id).className = on ? 'on' : ''; $(id).setAttribute('aria-pressed', on ? 'true' : 'false'); }
 
@@ -970,6 +1089,7 @@
     if (S.open && d.markets[S.open]) book();
     if (S.tab === 'rest' && !S.spotsBusy && Date.now() - S.spotsAt > 5000) getSpots();
     if (S.tab === 'mine' && !S.mineBusy && Date.now() - S.mineAt > 10000) getMine();
+    if (S.tab === 'own' && !S.ownBusy && Date.now() - S.ownAt > 5000) getOwn();
   }
   function tick() {
     S.timer = null;
@@ -1016,6 +1136,7 @@
   $('tabb-rest').addEventListener('click', function () { setTab('rest'); });
   $('tabb-live').addEventListener('click', function () { setTab('live'); });
   $('tabb-mine').addEventListener('click', function () { setTab('mine'); });
+  $('tabb-own').addEventListener('click', function () { setTab('own'); });
   ['bid', 'ask'].forEach(function (k) {
     $('r-' + k).addEventListener('click', function () { S.rside = k; S.rAll = false; try { localStorage.setItem('rec_side', k); } catch (e) {} drawSpots(); });
   });
@@ -1036,12 +1157,13 @@
     $('o' + k).addEventListener('click', function () { if (O.side === k) return; setSide(k); O.set = false; $('oprice').value = $('oqty').value = ''; joinBest(); tell($('osaid'), ''); });
   });
   ['oprice', 'oqty'].forEach(function (id) { $(id).addEventListener('input', function () { O.set = true; }); });
-  $('oback').addEventListener('click', function () { O.ticket = ''; part('edit'); });
+  $('oback').addEventListener('click', function () { O.ticket = ''; if (O.now) closeBook(); else part('edit'); });
   $('oplace').addEventListener('click', place);
   $('osaid2').addEventListener('click', function () { tell($('osaid2'), ''); });
   $('sheet').addEventListener('click', function (e) { if (e.target === $('sheet')) closeBook(); });
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeBook(); });
   document.addEventListener('visibilitychange', function () { if (!document.hidden) plan(0); });
+  if (location.hash === '#shares') setTab('own');        // a link can open the page on this tab
   plan(0);
 })();
 </script>

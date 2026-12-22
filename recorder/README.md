@@ -128,8 +128,9 @@ The account's own resting orders (owner, 2026-12-21: "Can you code the
 recorder to keep track of the bids / asks I place"; "each time I place
 one, the recorder should estimate the rewards rate that it then validates
 against the official api when that info comes out"). `recorder/mine.py`
-only reads: four signed GETs, the open-orders list, the earnings list, the
-trade record and the positions, and a test holds the file to those four.
+only reads: five signed GETs, the open-orders list, the earnings list, the
+trade record, the positions and the free money, and a test holds the file
+to those five.
 
 - On only with the live page on, the exchange keys set AND a page key
   (`DASH_PASSWORD`) set: the orders are never served in the open.
@@ -167,6 +168,62 @@ trade record and the positions, and a test holds the file to those four.
 - Nothing of this goes to GitHub (the repository is public). The state is
   a file on the container's disk; see "The measured totals across a
   deploy".
+
+### The "Shares" tab
+
+Owner, 2026-12-21: "Okay I now own shares of something I want a quick
+option on its own tab for shares I own for doing what is best with it".
+`recorder/shares.py` does the sums, `recorder/orders.py` the taps. The tab
+shows how many holdings no order of his takes out yet, and the address
+with `#shares` opens the page on it.
+
+- One card for each market where he has shares, or is short: what he paid,
+  the best bid and ask, and one button for each way out. The filled button
+  is the better one. One tap opens the whole order, the next one sends it.
+- **Exit order**: an ask for shares he holds, a bid for shares he is
+  short, at the best price of its side. It rests, it earns the reward, and
+  it gets the better price when it fills. It goes one step in front of the
+  best price only when one day of the added reward pays for that step.
+- **Other party** (owner: "Another way of getting out is earning on the
+  other side"): when he is short one party of a state, an ask on the other
+  one. When it fills he is short both, at most one of them can win, and the
+  two prices together less $1 are his. In thin books this is often the
+  only side that earns: on 2026-12-21 his ask for Michigan, Democrat
+  filled at 72.5¢; a bid there earned nothing, and an ask on Michigan,
+  Republican at 28.4¢ earned about $2.50 a day and locked in $1.64. For
+  shares that he HOLDS it is not offered: both parties bought are paid for
+  until the end. Shares that are short on both sides read "locked in".
+- **Sell now** (for a short, **Buy back now**): a trade at once with the
+  best order of the other people. This is the one order of the page that
+  trades at once, and it has the rail of the sweep that he approved on
+  2026-09-14: his tap only, only shares that he has, never a price worse
+  than he read, and never while an order of his own is in the way. What
+  the best order does not take rests at the same price. It pays the
+  exchange's taker fee: the number in the market's own record x shares x
+  price x (1 - price). The cards count 0.07, what his trades at once paid
+  in October 2026.
+- Which one is best: of the two orders that rest, the one with the more
+  dollars a day (reward, and fills x the price against the middle of the
+  book). And that one or a trade at once: what one more day of it is worth.
+
+      reward a day + fills a day x (dollars of the order - dollars now)
+                   - dollars now x 0.5% x the part of his money in shares
+
+  At zero or more, the order that rests. "Dollars now" go through the whole
+  book, because the best order is often for a few shares only; a best order
+  that takes less than a tenth of the shares is not offered as a way out.
+  The reward and the fill rate are those of "The expected value". Money in
+  shares costs him something only as far as the rest of his money is in
+  use, so with most of it free an order that rests is nearly always the
+  better one.
+- **Better now**: when an order of his takes the shares out already, the
+  same sums say if another one would do better by 5 cents a day or more
+  (the side stopped earning, or the best price moved away). The card then
+  names it. He cancels the old one first, so the two can never both fill.
+- What he paid comes from his own trades since he last had nothing there
+  (average cost). When the trades that were read do not explain what he
+  has, no price is shown. The exchange's own cost number is not used: in
+  September it was wrong for many positions.
 
 ### What he must see until he clears it
 
@@ -219,7 +276,8 @@ has a Cancel button.
   request repeated after a lost answer, gets the first one's answer. A
   placement with no clear answer is looked for on the open list and never
   sent again.
-- **It rests or is refused**: post-only, good-till-cancelled, through
+- **It rests or is refused** (with one exception, "Sell now" on the Shares
+  tab): post-only, good-till-cancelled, through
   `v3/orders.py` and its rails (confirmed by the order's id; never the
   exchange's change-order call; at most 20,000 shares an order). To
   change an order: cancel it, then place the new one.

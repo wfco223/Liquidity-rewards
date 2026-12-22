@@ -393,8 +393,12 @@ class Running(Whole):
             again = (await widget())["notices"]
             self.assertEqual([(n["key"], n["qty"], n["of"]) for n in again], [(got[0]["key"], 10.0, 10.0)])
             self.assertGreater(again[0]["at"], got[0]["at"])
-            _c, _h, body = await get(port, "/live/mine.json", {"X-Dash-Key": "pw"})
-            m = json.loads(body)
+            for _ in range(10):                     # the position is read at most once a second
+                _c, _h, body = await get(port, "/live/mine.json", {"X-Dash-Key": "pw"})
+                m = json.loads(body)
+                if m["own"] == {"m-0": 10.0}:
+                    break
+                await asyncio.sleep(0.3)
             self.assertEqual((m["own"], m["orders"], [e["kind"] for e in m["events"]]), ({"m-0": 10.0}, [], ["filled", "placed"]))
             self.assertNotIn(p["id"], json.dumps(await widget()))
         ex, status = await self.run_it(during)

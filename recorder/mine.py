@@ -5,15 +5,16 @@ READ-ONLY, and the one part of the recorder that reads the ACCOUNT
 (owner, 2026-12-21: "Can you code the recorder to keep track of the
 bids / asks I place"; "each time I place one, the recorder should
 estimate the rewards rate that it then validates against the official
-api when that info comes out"). Four signed GETs and nothing else:
+api when that info comes out"). Five signed GETs and nothing else:
 
     GET https://api.polymarket.us/v1/orders/open
     GET .../v1/incentives/earnings?startDate=YYYY-MM-DD
     GET .../v1/portfolio/activities        the trade record: what filled
     GET .../v1/portfolio/positions         what he owns
+    GET .../v1/account/balances            the money he has free
 
 It places nothing, moves nothing and cancels nothing: there is no such
-call in this file, and a test holds it to these four GETs.
+call in this file, and a test holds it to these five GETs.
 
 What it keeps:
   * each resting order, from the read that first shows it to the read
@@ -22,7 +23,8 @@ What it keeps:
     from a cancel;
   * what he must see until he clears it: an order that filled, stopped
     earning, or is gone (recorder/notices.py);
-  * the shares he owns in each market;
+  * the shares he owns in each market, and what he paid for them, from
+    his own trades (recorder/shares.py works out what is best to do);
   * PREDICTED, once, when an order is first seen: the book at that
     moment, and the time-weighted average of what that order would have
     earned over the hour and the six hours before it (recorder/spots.py,
@@ -52,6 +54,7 @@ import re
 import time
 
 from .notices import EARNED_S, GONE_S, STOPPED_S, WHY, Notices
+from .shares import basis
 from .spots import WINDOWS, if_filled, own_estimates, pair_of
 
 TRADE_API = "https://api.polymarket.us"
@@ -59,6 +62,7 @@ ORDERS_PATH = "/v1/orders/open"
 EARNINGS_PATH = "/v1/incentives/earnings"
 TRADES_PATH = "/v1/portfolio/activities"
 POSITIONS_PATH = "/v1/portfolio/positions"
+BALANCES_PATH = "/v1/account/balances"
 EARNINGS_HOSTS = ("https://api.prod.polymarketexchange.com", TRADE_API)
 DEAD = frozenset({"ORDER_STATE_REPLACED", "ORDER_STATE_CANCELED", "ORDER_STATE_CANCELLED",
                   "ORDER_STATE_FILLED", "ORDER_STATE_EXPIRED", "ORDER_STATE_REJECTED",
@@ -76,6 +80,7 @@ TRADE_PAGES = 5
 FIRST_BACK_S = 600.0          # a first start looks this far back for fills
 BACK_S = 900.0                # each later read goes this far behind the newest trade seen
 FILLS_KEEP, SEEN_KEEP = 300, 3000
+TAPE_KEEP, TAPE_S = 400, 2 * 86400.0      # his trades in one market; and those of a market he has no shares in
 QTY_EPS = 0.005
 # what an order keeps when it leaves the list, and has again when it is back
 GOES_ON = ("first_ms", "earned", "life_s", "paid_s", "pred", "est_at_place", "found", "cancel_ms")
@@ -188,7 +193,7 @@ def leaving(rec: dict, now: float) -> bool:
 
 
 class Account:
-    """The four signed reads. `sign(method, path)` returns the headers."""
+    """The five signed reads. `sign(method, path)` returns the headers."""
 
     def __init__(self, sign, get=None, trade_api: str = TRADE_API, earnings_hosts=EARNINGS_HOSTS):
         self.sign = sign
@@ -201,7 +206,7 @@ class Account:
         # the trade record and the positions come between two reads of the
         # open list, and the trade record has hung before: they wait less
         r = requests.get(host + path, headers=self.sign("GET", path), params=params,
-                         timeout=8 if path in (TRADES_PATH, POSITIONS_PATH) else 20)
+                         timeout=8 if path in (TRADES_PATH, POSITIONS_PATH, BALANCES_PATH) else 20)
         if r.status_code != 200:
             raise RuntimeError(f"{path}: HTTP {r.status_code}")
         j = r.json()
@@ -255,6 +260,13 @@ class Account:
                 return out
         raise RuntimeError("the positions list did not end")
 
+    def power(self) -> float | None:
+        """The money he has free. The answer can have a row of zeros before
+        the row with the money in it, so the largest is taken (v3/api.py)."""
+        rows = self._get(self.trade_api, BALANCES_PATH, None).get("balances") or []
+        return max((num(r["buyingPower"]) for r in rows if isinstance(r, dict) and r.get("buyingPower") is not None),
+                   default=None)
+
     def earnings(self, start_date: str) -> list[dict]:
         last = None
         for host in self.earnings_hosts:
@@ -305,6 +317,8 @@ class Mine:
         self.missing: dict[str, dict] = {}      # orders that left and are not explained yet
         self.net: dict[str, float] = {}         # market -> shares he owns (less than 0: short)
         self.net_at = 0.0
+        self.tape: dict[str, dict] = {}         # market -> trade -> [ms, side, shares, price]: what he paid
+        self.free_usd: float | None = None      # his buying power, when it was read
         self.trades_at = 0.0
         self.moved_at = 0.0
         self.error = ""
@@ -444,6 +458,7 @@ class Mine:
         known = {*self.orders, *self.fills, *self.missing, *(d["id"] for d in self.done)}
         new: dict[str, list[dict]] = {}
         for f in fills_of(rows, known):
+            self.tape.setdefault(f["s"], {})[f["tid"]] = [f["ms"], f["side"], f["qty"], f["price"]]
             if f["ms"] >= self.fills_from_ms and f["tid"] not in self.seen:
                 self.seen[f["tid"]] = f["ms"]
                 new.setdefault(f["id"], []).append(f)
@@ -501,6 +516,39 @@ class Mine:
 
     def take_positions(self, net: dict[str, float], now: float) -> None:
         self.net, self.net_at = dict(net), now
+        old = (now - TAPE_S) * 1000
+        for slug, t in list(self.tape.items()):
+            if slug not in self.net and all(f[0] < old for f in t.values()):
+                del self.tape[slug]
+            elif len(t) > TAPE_KEEP:
+                self.tape[slug] = dict(sorted(t.items(), key=lambda x: x[1][0])[-TAPE_KEEP:])
+
+    def take_power(self, usd: float | None, now: float) -> None:
+        self.free_usd = usd
+
+    def paid_for(self, slug: str) -> float | None:
+        """The average price of the shares he has in this market, when the
+        trades that were read explain them."""
+        return basis(self.net.get(slug, 0.0), [{"side": f[1], "qty": f[2], "price": f[3]}
+                                               for f in sorted(self.tape.get(slug, {}).values())])
+
+    def loose(self, now: float) -> int:
+        """In how many markets he has shares that no order of his takes out
+        (the same count as recorder/shares.py makes for its "free")."""
+        def out(slug: str, side: str) -> float:
+            return sum(o["qty"] for o in self.by_market.get(slug, ()) if o["side"] == side and not leaving(o, now))
+        n = 0
+        for slug, net in self.net.items():
+            done, other = out(slug, "ask" if net > 0 else "bid"), pair_of(slug)
+            if net < 0 and other in self.live.books.bids:           # short the other party too, or an ask on it
+                done += max(-self.net.get(other, 0.0), 0.0) + out(other, "ask")
+            n += abs(net) - done >= QTY_EPS
+        return n
+
+    def stir(self, now: float) -> None:
+        """An order of his just went out: the next pass reads the trade
+        record and the positions, and the passes after it too."""
+        self.trades_at, self.moved_at = 0.0, now
 
     def _watch(self, now: float) -> None:
         """An order that earned before and earns nothing now: a notice
@@ -770,7 +818,7 @@ class Mine:
         return {"hours": self.hours, "covered": self.covered, "paid": self.paid,
                 "orders": self.orders, "events": list(self.events), "done": list(self.done),
                 "notices": self.notices.rows, "fills": self.fills, "seen": self.seen,
-                "fills_from_ms": self.fills_from_ms, "missing": self.missing}
+                "fills_from_ms": self.fills_from_ms, "missing": self.missing, "tape": self.tape}
 
     def take_state(self, j: dict) -> bool:
         """Take a kept state. A state of the wrong shape is refused whole
@@ -796,10 +844,13 @@ class Mine:
             since = int(j.get("fills_from_ms") or 0)
             missing = {str(k): {"at": float(v["at"]), "rec": dict(v["rec"])} for k, v in (j.get("missing") or {}).items()
                        if {"s", "side", "price", "qty"} <= set(v["rec"])}
+            tape = {str(s): {str(k): [int(f[0]), str(f[1]), float(f[2]), float(f[3])] for k, f in t.items()}
+                    for s, t in (j.get("tape") or {}).items()}
         except (AttributeError, TypeError, ValueError, IndexError, KeyError):
             return False
         self.hours, self.covered, self.paid, self.orders = hours, covered, paid, orders
         self.fills, self.seen, self.fills_from_ms, self.missing = fills, trades, since, missing
+        self.tape = tape
         self.notices.take(j.get("notices"))
         self.events.clear()
         self.events.extend(events)

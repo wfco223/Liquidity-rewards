@@ -11,6 +11,8 @@ port of its own:
     /live/spots.json     where an order would earn (recorder/spots.py)
     /live/mine.json      the account's own orders (recorder/mine.py); only
                          with a key set — never in the open
+    /live/shares.json    the shares he owns, and the best way out of them
+                         (recorder/shares.py); the same rule
     /widget.json         the phone widget's summary, WITHOUT the key by the
                          owner's choice (recorder/summary.py)
     /health              "ok" (the platform's health check)
@@ -338,8 +340,8 @@ class Server:
     page key are given."""
 
     def __init__(self, live: Live, status=None, password: str = "", note: str = "",
-                 spots=None, mine=None, widget=None, handover=None, orders=None):
-        self.mine = mine
+                 spots=None, mine=None, widget=None, handover=None, orders=None, shares=None):
+        self.mine, self.shares = mine, shares
         self.handover = handover
         self.orders = orders
         # order taps wait on the exchange on threads of their own, so a slow
@@ -480,14 +482,15 @@ class Server:
                 return 401, b'{"ok":false,"note":"key"}', "application/json", False
             return (200, json.dumps(self.handover(), separators=(",", ":")).encode(),
                     "application/json", gz_ok)
-        if path == "/live/mine.json":
-            # the account's own orders: never without a key, whatever else is open
-            if not self.password or self.mine is None:
+        if path in ("/live/mine.json", "/live/shares.json"):
+            # the account's own orders and shares: never without a key, whatever else is open
+            view = self.mine if path == "/live/mine.json" else self.shares
+            if not self.password or view is None:
                 return 404, b'{"ok":false,"note":"not on"}', "application/json", False
             code = self.guard.check(headers, headers.get("x-dash-key", ""), (query.get("key") or [""])[0])
             if code != 200:
                 return code, b'{"ok":false,"note":"key"}', "application/json", False
-            return (200, json.dumps(self.mine(), separators=(",", ":")).encode(),
+            return (200, json.dumps(view(), separators=(",", ":")).encode(),
                     "application/json", gz_ok)
         if path in ("/live/data.json", "/live/book.json", "/live/spots.json"):
             code = self.guard.check(headers, headers.get("x-dash-key", ""), (query.get("key") or [""])[0])

@@ -6,6 +6,8 @@ data/probe_positions.json, data/probe_activities.json) and can go wrong
 in the ways the real one has: a list that shows a new order seconds late
 and a cancelled one for minutes, an order cut to the money, a refusal, a
 VPN refusal, an answer that never comes with the order placed or not.
+An order that may trade at once meets the book, and what is left rests;
+as on 2026-09-14 its answer carries no list of executions.
 
 No test ever reaches the real exchange: recorder/orders.TapClient is
 given this server's address for both hosts."""
@@ -35,7 +37,7 @@ class Exchange:
         self.power = 1000.0
         self.rows = []             # every order, with "from" and "to": when the list shows it
         self.trades = []
-        self.new_lag, self.gone_lag = 0.0, 0.0
+        self.new_lag, self.gone_lag, self.trade_lag = 0.0, 0.0, 0.0
         self.mode = "ok"           # what the next placements meet (see _place)
         self.cancel_mode = "ok"
         self.fail = {}             # path -> HTTP status, for reads
@@ -118,6 +120,11 @@ class Exchange:
         answer = {"id": oid, "executions": []}
         if mode == "reject" or (crosses and body.get("participateDontInitiate")):
             o.update(state="ORDER_STATE_REJECTED", left=0)
+        elif crosses:
+            self._take(o, side)
+            answer = {"id": oid}
+            if mode == "told":
+                answer["executions"] = [{"quantity": f"{qty - o['left']:.4f}", "price": usd(price)}]
         elif mode == "fill":
             o.update(state="ORDER_STATE_FILLED", left=0, to=now)
             self._trade(o, qty)
@@ -137,6 +144,29 @@ class Exchange:
             return 200, None                             # placed, and an answer that is not JSON
         return 200, answer
 
+    def _take(self, o, side):
+        """His order trades with the orders on the other side, best price
+        first. It never trades with an order of his own: then the rest of
+        it is thrown out."""
+        limit, slug = float(o["price"]), o["slug"]
+        levels = self.books[slug][1 if side == "BUY" else 0]
+        for key in sorted(levels, key=float, reverse=side != "BUY"):
+            if o["left"] <= 0 or (float(key) > limit + 1e-9 if side == "BUY" else float(key) < limit - 1e-9):
+                break
+            if any(x["slug"] == slug and SIDE[x["intent"]] != side and x["left"] > 0 and self.clock() < x["to"]
+                   and abs(float(x["price"]) - float(key)) < 1e-9 for x in self.rows):
+                o.update(state="ORDER_STATE_CANCELED", left=0, to=self.clock())
+                return
+            n = min(o["left"], float(levels[key]))
+            o["left"] = round(o["left"] - n, 2)
+            self._book(slug, "SELL" if side == "BUY" else "BUY", key, -n)
+            self._trade(o, n, key)
+        if o["left"] > 0:
+            o["state"] = "ORDER_STATE_NEW" if o["left"] == o["qty"] else "ORDER_STATE_PARTIALLY_FILLED"
+            self._book(slug, side, o["price"], o["left"])
+        else:
+            o.update(state="ORDER_STATE_FILLED", to=self.clock())
+
     def fill(self, oid, qty):
         """Somebody trades `qty` shares against an order of his that rests."""
         with self.lock:
@@ -148,18 +178,22 @@ class Exchange:
             self._book(o["slug"], SIDE[o["intent"]], o["price"], -qty)
             self._trade(o, qty)
 
-    def _trade(self, o, qty):
+    def _trade(self, o, qty, took=None):
+        """`took`: the price of the order that his own one traded with, when
+        his came second."""
         long = SIDE[o["intent"]] == "BUY"
         self.positions[o["slug"]] = round(self.positions.get(o["slug"], 0) + (qty if long else -qty), 2)
         now = self.clock()
         at = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(now)) + f".{int(now % 1 * 1e9):09d}Z"
-        ex = {"order": self.order_row(o), "lastShares": f"{qty:.4f}", "lastPx": usd(o["price"]),
-              "type": "EXECUTION_TYPE_FILL", "transactTime": at, "aggressor": False}
-        self.trades.insert(0, {"type": "ACTIVITY_TYPE_TRADE",
+        ex = {"order": self.order_row(o), "lastShares": f"{qty:.4f}", "lastPx": usd(took or o["price"]),
+              "type": "EXECUTION_TYPE_FILL", "transactTime": at, "aggressor": took is not None}
+        them = {"order": {"id": "SOMEBODY", "intent": "ORDER_INTENT_UNDEFINED"},
+                "lastShares": f"{qty:.4f}", "transactTime": at}
+        self.trades.insert(0, {"type": "ACTIVITY_TYPE_TRADE", "_from": now + (self.trade_lag if took else 0.0),
                                "trade": {"id": f"T{len(self.trades)}{o['id']}", "marketSlug": o["slug"],
-                                         "passiveExecution": ex, "createTime": at, "isAggressor": False,
-                                         "aggressorExecution": {"order": {"id": "SOMEBODY", "intent": "ORDER_INTENT_UNDEFINED"},
-                                                                "lastShares": f"{qty:.4f}", "transactTime": at}}})
+                                         "passiveExecution": them if took else ex, "createTime": at,
+                                         "isAggressor": took is not None,
+                                         "aggressorExecution": ex if took else them}})
 
     def _cancel(self, oid, body):
         o = next((x for x in self.rows if x["id"] == oid), None)
@@ -191,7 +225,8 @@ class Exchange:
             if path == "/v1/account/balances":
                 return 200, {"balances": [{"currency": "USD", "buyingPower": self.power}]}
             if path == "/v1/portfolio/activities":
-                return 200, {"activities": self.trades[:50], "eof": True}
+                return 200, {"activities": [{k: v for k, v in t.items() if k != "_from"} for t in self.trades
+                                            if t["_from"] <= self.clock()][:50], "eof": True}
             if path == "/v1/incentives/earnings":
                 return 200, {"rewards": [], "eof": True}
             parts = path.strip("/").split("/")
