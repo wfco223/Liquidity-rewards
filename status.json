@@ -1,8 +1,8 @@
 {
- "written": "2026-12-22T21:15:02Z",
+ "written": "2026-12-22T21:30:01Z",
  "boot": "6b2a9de9",
  "started": "2026-12-22T15:57:29Z",
- "uptime_hours": 5.29,
+ "uptime_hours": 5.54,
  "read_only": true,
  "markets": {
   "listed": 162,
@@ -17,9 +17,9 @@
   "0": {
    "state": "live",
    "markets": 162,
-   "connects": 6,
+   "connects": 7,
    "last_close": "ConnectionClosedOK: received 1001 (going away) max connection age; then sent 1001 (going away) max connection age",
-   "since": "2026-12-22T20:08:12Z"
+   "since": "2026-12-22T21:16:08Z"
   },
   "1": {
    "state": "idle",
@@ -29,37 +29,32 @@
   }
  },
  "counts": {
-  "frames": 212302,
-  "books_same": 8112,
-  "books_full": 972,
-  "books_changed": 203114,
-  "trades": 104,
+  "frames": 221554,
+  "books_same": 8261,
+  "books_full": 1134,
+  "books_changed": 212054,
+  "trades": 105,
   "unknown": 0,
   "refused": 0,
   "bad": 0
  },
- "lines": 209021,
- "files_cut": 22,
- "last_frame_age_s": 0.1,
+ "lines": 218347,
+ "files_cut": 23,
+ "last_frame_age_s": 0.0,
  "lag_ms": {
   "samples": 5000,
-  "p50": 108.3,
-  "p95": 156.7
+  "p50": 118.6,
+  "p95": 170.0
  },
  "trade_check": {
-  "markets_with_trades": 4,
-  "agree": 3,
-  "differ": 1,
-  "differ_sample": {
-   "pvwc-usp-ga-2028-11-07-dem": [
-    "2.01",
-    "3.00"
-   ]
-  }
+  "markets_with_trades": 1,
+  "agree": 1,
+  "differ": 0,
+  "differ_sample": {}
  },
  "rest_check": {
-  "reads": 1256,
-  "same_version_equal": 1229,
+  "reads": 1315,
+  "same_version_equal": 1286,
   "same_version_differ": 0,
   "errors": 0,
   "http_429": 0,
@@ -67,13 +62,13 @@
  },
  "files": {
   "store": "wfco223/Liquidity-rewards branch recorder-data",
-  "files_uploaded": 22,
-  "bytes_uploaded": 6223713,
+  "files_uploaded": 23,
+  "bytes_uploaded": 6515690,
   "files_waiting": 0,
   "bytes_waiting": 0,
   "files_lost": 0,
   "lost_sample": [],
-  "last_file": "rec/2026-12-22/20261222T210000Z-6b2a9de9-00021.jsonl.gz",
+  "last_file": "rec/2026-12-22/20261222T211500Z-6b2a9de9-00022.jsonl.gz",
   "last_error": ""
  },
  "errors": []
