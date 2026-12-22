@@ -310,10 +310,13 @@ hold a key. Owner, 2026-12-21, told that anyone with the app's address
 could read it and offered a version with no order details: "I'd be more
 comfortable with much more being shown." It holds his resting orders
 (market, side, price, size, what each earns, the prediction), the measured
-and paid dollars per day, the notices (what filled, stopped earning or is
-gone), and the best market sides he has no order and no shares in, in the
-order of their expected value (`rate` is after the cost of fills). It
-never holds an order id, a key, a balance or a list of what he owns.
+and paid dollars per day, the dollars of each of the last 24 hours with
+how many orders earned at a time (`river`, for the picture on his Lock
+Screen; an hour that was not measured is `null`), the notices (what
+filled, stopped earning or is gone), and the best market sides he has no
+order and no shares in, in the order of their expected value (`rate` is
+after the cost of fills). It never holds an order id, a key, a balance or
+a list of what he owns.
 `RECORDER_WIDGET=0` turns it off.
 
 ### The averages after a restart

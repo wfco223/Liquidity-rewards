@@ -14,6 +14,9 @@ paid dollars per day. The same day he asked for his fills on it ("if one
 of my orders fills that should be what is on the widget until I clear it
 out"), so it carries the notices of recorder/notices.py too: the market,
 side, price and size of an order that filled, stopped earning or is gone.
+And, for the picture on his Lock Screen (2026-12-22: "I like the river the
+best"), the dollars of each of the last 24 hours and how many orders earned
+(Mine.river).
 It never carries an order id, a key, a balance or a list of what he owns.
 RECORDER_WIDGET=0 turns it off.
 
@@ -65,7 +68,7 @@ def spots_not_in(rows: list[dict], mine_markets: set[str]) -> list[dict]:
 
 
 def build(status: dict, rows: list[dict], mine_view: dict | None, mine_markets: set[str],
-          now_ms: int, terms_ok: bool, value: dict | None = None) -> dict:
+          now_ms: int, terms_ok: bool, value: dict | None = None, river: dict | None = None) -> dict:
     markets = status.get("markets") or {}
     age = status.get("last_frame_age_s")
     conns = [c for c in (status.get("connections") or {}).values()
@@ -99,6 +102,7 @@ def build(status: dict, rows: list[dict], mine_view: dict | None, mine_markets: 
             "yesterday": slim(closed[0]) if closed else None,
             "days": [slim(d) for d in days[:DAYS]],
             "calibration": mine_view.get("calibration") or {},
+            "river": river,
             "orders": [{"name": o["name"], "group": o["group"], "side": o["side"],
                         "price": o["price"], "qty": o["qty"], "est_day": o["est_day"],
                         "avg_day": o.get("avg_day"), "earned": o.get("earned") or 0.0,

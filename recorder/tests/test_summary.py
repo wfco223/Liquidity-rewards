@@ -63,6 +63,12 @@ class Building(unittest.TestCase):
                          ("Ohio, Republican", "bid", 0.653, 153.0, 2.2, 1.2, 1.3))
         self.assertEqual(m["orders"][1]["why"], "the order is too far from the midpoint")
 
+    def test_the_last_24_hours_go_with_the_earnings(self):
+        river = {"hour": 499391, "usd": [None, 0.4], "n": [None, 36.5]}
+        got = summary.build(STATUS, self.rows(), MINE, {"m-oh", "m-tx"}, 1000, True, None, river)
+        self.assertEqual(got["mine"]["river"], river)
+        self.assertIsNone(summary.build(STATUS, self.rows(), None, set(), 1000, True, None, river)["mine"])
+
     def test_it_never_carries_an_order_id_or_a_market_code(self):
         text = json.dumps(summary.build(STATUS, self.rows(), MINE, {"m-oh", "m-tx"}, 1000, True))
         for word in ("SECRET-ID", '"id"', '"s"', "events", "key", "token", "balance", "position"):
