@@ -774,7 +774,8 @@ class Runner:
         got = summary.build(self.status(), rows,
                             self.mine.view(now) if self.mine is not None else None,
                             {*self.mine.by_market, *self.mine.net} if self.mine is not None else set(),
-                            int(now * 1000), bool(self.terms.by_slug), self.value_view())
+                            int(now * 1000), bool(self.terms.by_slug), self.value_view(),
+                            self.mine.river(now) if self.mine is not None else None)
         self._widget_cache = (now, got, news)
         return got
 

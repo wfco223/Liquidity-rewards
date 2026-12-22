@@ -292,6 +292,52 @@ class Tracking(unittest.TestCase):
         again.take_orders([self.order("a")], self.T0 + 40)             # the same order is not "placed" again
         self.assertEqual([e["kind"] for e in again.events], ["found"])
 
+    def test_the_last_24_hours_for_the_lock_screen(self):
+        m = tracker()
+        two = [self.order("a"), self.order("b", 0.652, 50)]
+        for i in range(0, 91):                                         # half an hour, every 20 s
+            m.take_orders(two, self.T0 + 20 * i)
+            m.sample(self.T0 + 20 * i)
+        rate = m.orders["a"]["est_day"] + m.orders["b"]["est_day"]
+        for i in range(91, 181):                                       # the next half: one of the two is left
+            m.take_orders([self.order("a")], self.T0 + 20 * i)
+            m.sample(self.T0 + 20 * i)
+        alone = m.orders["a"]["est_day"]
+        m.sample(self.T0 + 3 * 3600)                                   # then nothing is read for two hours
+        got = m.river(self.T0 + 3 * 3600 + 40)
+        self.assertEqual((got["hour"], len(got["usd"]), len(got["n"])), (int(self.T0 // 3600) + 3, 24, 24))
+        self.assertEqual([i for i, v in enumerate(got["usd"]) if v is not None], [20])     # three hours ago
+        self.assertEqual(got["n"][:20] + got["n"][21:], [None] * 23)
+        self.assertAlmostEqual(got["usd"][20], (rate + alone) / 2 / 24, places=2)
+        self.assertEqual(got["n"][20], 1.5)                            # two orders, then one
+        self.assertEqual(m.river(self.T0 + 30 * 3600)["usd"], [None] * 24)
+
+    def test_an_hour_with_no_order_that_earns_is_a_zero_and_not_unknown(self):
+        m = tracker()
+        for i in range(0, 10):
+            m.take_orders([], self.T0 + 20 * i)
+            m.sample(self.T0 + 20 * i)
+        got = m.river(self.T0 + 200)
+        self.assertEqual((got["usd"][-1], got["n"][-1], got["usd"][-2]), (0.0, 0.0, None))
+
+    def test_the_orders_that_earned_come_through_a_restart(self):
+        tmp = tempfile.mkdtemp()
+        m = tracker(tmp)
+        for i in range(0, 31):
+            m.take_orders([self.order("a"), self.order("b", 0.652, 50)], self.T0 + 20 * i)
+            m.sample(self.T0 + 20 * i)
+        m.save(self.T0 + 600)
+        self.assertEqual(tracker(tmp).river(self.T0 + 600), m.river(self.T0 + 600))
+        # a copy from before this was counted: its markets that earned stand for its orders
+        old = {k: v for k, v in json.loads(json.dumps(m.state())).items() if k != "paying"}
+        again = tracker()
+        self.assertTrue(again.take_state(old))
+        got = again.river(self.T0 + 600)
+        self.assertEqual((got["n"][-1], got["usd"]), (1.0, m.river(self.T0 + 600)["usd"]))
+        self.assertFalse(tracker().take_state({**old, "paying": {"x": "y"}}))
+        m.save(self.T0 + 40 * 86400)
+        self.assertEqual(m.paying, {})
+
     def test_the_prediction_is_made_once_from_the_time_before_the_order(self):
         m = tracker()
         m.past = spots.Past()

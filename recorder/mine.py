@@ -89,6 +89,8 @@ EVENTS_KEEP = 300
 DONE_KEEP = 300
 CALIB_MIN_S = 600.0
 DAYS_KEEP = 21
+RIVER_H = 24                  # hours in the Lock Screen picture
+RIVER_MIN_S = 60.0            # an hour measured for less than this is not known
 
 
 def num(v) -> float:
@@ -303,6 +305,7 @@ class Mine:
         self.events: collections.deque = collections.deque(maxlen=EVENTS_KEEP)
         self.hours: dict[str, float] = {}       # "slug|hour start (s)" -> measured dollars
         self.covered: dict[str, float] = {}     # "hour start (s)" -> seconds measured
+        self.paying: dict[str, float] = {}      # "hour start (s)" -> seconds that orders earned, all orders added up
         self.paid: dict[str, dict] = {}         # "date|slug" -> {"usd", "status"}
         self.read_at = 0.0
         self.sample_at = 0.0
@@ -617,6 +620,7 @@ class Mine:
                 rec["paid_s"] += dt
                 key = f"{slug}|{hour}"
                 self.hours[key] = self.hours.get(key, 0.0) + usd
+                self.paying[hour] = self.paying.get(hour, 0.0) + dt
 
     def _reprice(self, slug: str, now: float) -> None:
         recs = self.by_market.get(slug) or []
@@ -757,6 +761,25 @@ class Mine:
                         "open": day == utc_day(now), "markets": markets[:60]})
         return out
 
+    def river(self, now: float) -> dict:
+        """The last 24 hours for the picture on his Lock Screen (owner,
+        2026-12-22: "I like the river the best"), oldest first, the hour
+        in progress last: the dollars an hour, and how many orders earned
+        at a time. None: the hour was not measured."""
+        last = int(now // 3600)
+        usd: dict[str, float] = {}
+        for key, v in self.hours.items():
+            hour = key.rsplit("|", 1)[1]
+            usd[hour] = usd.get(hour, 0.0) + v
+        out: dict = {"hour": last, "usd": [], "n": []}
+        for h in range(last - RIVER_H + 1, last + 1):
+            key = str(h * 3600)
+            s = self.covered.get(key, 0.0)
+            known = s >= RIVER_MIN_S
+            out["usd"].append(round(usd.get(key, 0.0) * 3600.0 / s, 4) if known else None)
+            out["n"].append(round(self.paying.get(key, 0.0) / s, 1) if known else None)
+        return out
+
     # -- what the page is sent -----------------------------------------------
     def view(self, now: float) -> dict:
         from .live import label
@@ -815,7 +838,7 @@ class Mine:
         """All that is kept from one start to the next: the file on the
         disk, and what a new copy of the server is handed at a deploy
         (recorder/handover.py)."""
-        return {"hours": self.hours, "covered": self.covered, "paid": self.paid,
+        return {"hours": self.hours, "covered": self.covered, "paying": self.paying, "paid": self.paid,
                 "orders": self.orders, "events": list(self.events), "done": list(self.done),
                 "notices": self.notices.rows, "fills": self.fills, "seen": self.seen,
                 "fills_from_ms": self.fills_from_ms, "missing": self.missing, "tape": self.tape}
@@ -830,6 +853,12 @@ class Mine:
                 float(k.rsplit("|", 1)[1])
             for k in covered:
                 float(k)
+            paying = {str(k): float(v) for k, v in (j.get("paying") or {}).items()}
+            if "paying" not in j:       # an older copy did not count the orders: take the markets that earned
+                for k, usd in hours.items():
+                    hour = k.rsplit("|", 1)[1]
+                    if usd > 0 and covered.get(hour):
+                        paying[hour] = paying.get(hour, 0.0) + covered[hour]
             paid, orders = dict(j.get("paid") or {}), dict(j.get("orders") or {})
             events, done = list(j.get("events") or []), list(j.get("done") or [])
             for rec in orders.values():
@@ -849,6 +878,7 @@ class Mine:
         except (AttributeError, TypeError, ValueError, IndexError, KeyError):
             return False
         self.hours, self.covered, self.paid, self.orders = hours, covered, paid, orders
+        self.paying = paying
         self.fills, self.seen, self.fills_from_ms, self.missing = fills, trades, since, missing
         self.tape = tape
         self.notices.take(j.get("notices"))
@@ -867,6 +897,7 @@ class Mine:
         horizon = now - DAYS_KEEP * 86400
         self.hours = {k: v for k, v in self.hours.items() if float(k.rsplit("|", 1)[1]) >= horizon}
         self.covered = {k: v for k, v in self.covered.items() if float(k) >= horizon}
+        self.paying = {k: v for k, v in self.paying.items() if float(k) >= horizon}
         try:
             os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
             tmp = self.path + ".tmp"
