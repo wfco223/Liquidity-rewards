@@ -58,7 +58,7 @@ class Near:
     def step(self, slug):
         return self.steps.get(slug)
 
-    def estimate(self, slug, side, price, qty):
+    def estimate(self, slug, side, price, qty, *old):
         return self.reward
 
     def market_of(self, oid):
@@ -568,6 +568,189 @@ async def post(port, path, body=b"{}", headers=None, chunked=False):
 GOOD = {"X-Dash-Key": "pw", "X-Reprice": "1"}
 
 
+class Move(Tap):
+    """An order of his, the same shares at another price (the Recommended
+    tab, 2026-12-22). He never has two orders by it, and never none by
+    surprise; shares that he sells are never offered two times."""
+
+    def setUp(self):
+        super().setUp()
+        self.old = self.ex.rest(OH, "ORDER_INTENT_BUY_LONG", "0.325", 100)
+        self.ex.books[OH][0]["0.325"] = "100"
+
+    def look(self, price="33", oid=None):
+        return self.o.handle("review", {"move": oid or self.old, "price": price})
+
+    def move(self, price="33", oid=None):
+        d = self.look(price, oid)
+        self.assertTrue(d["ok"], d)
+        return self.o.handle("place", {"ticket": d["ticket"]})
+
+    def resting(self):
+        """His orders that the exchange has, whatever its list still shows."""
+        return [(o["intent"][13:], float(o["price"]), o["left"]) for o in self.ex.rows
+                if o["left"] > 0 and o["to"] >= 9e18 and o["state"] in ("ORDER_STATE_NEW", "ORDER_STATE_PARTIALLY_FILLED")]
+
+    def sent(self):
+        return ["cancel" if p.endswith("/cancel") else "place" for m, p, _b in self.ex.calls if m == "POST"]
+
+    def test_the_review_says_the_order_of_things_and_sends_nothing(self):
+        asked = []
+        self.near.estimate = lambda *a: asked.append(a) or self.near.reward
+        d = self.look()
+        self.assertEqual((d["title"], d["go"], d["side"], d["price"], d["qty"]),
+                         ("Move the bid for 100 shares from 32.5¢ to 33¢", "Move order", "bid", .33, 100.0))
+        self.assertEqual(d["lines"], ["Reward estimate: $1.4457 a day, the average of the last 6 hours.",
+                                      "If all of it fills, you buy 100 shares for $33.00.",
+                                      "The new order goes first. The old one is cancelled when the new one rests."])
+        self.assertEqual(asked, [(OH, "bid", .33, 100.0, .325, 100.0)])       # the book is taken without the old order
+        self.assertEqual((self.sent(), d["notes"]), ([], []))
+
+    def test_the_new_order_goes_first_and_the_old_one_off_when_it_rests(self):
+        d = self.move()
+        self.assertEqual((d["ok"], d["state"], d["note"]), (True, "moved", "Moved: Bid 100 shares at 33¢. The old order is cancelled."))
+        self.assertEqual(self.sent(), ["place", "cancel"])
+        self.assertEqual(self.resting(), [("BUY_LONG", .33, 100.0)])
+        self.assertTrue(self.ex.placed()[0]["participateDontInitiate"])
+        self.assertEqual((self.near.cancelled, self.near.taps), ([self.old], []))       # the tracker is told
+        self.assertEqual(self.ex.unsigned, 0)
+
+    def test_the_same_tap_again_is_the_same_answer(self):
+        t = self.look()["ticket"]
+        a, b = self.o.handle("place", {"ticket": t}), self.o.handle("place", {"ticket": t})
+        self.assertEqual((a, self.sent()), (b, ["place", "cancel"]))
+
+    def test_what_is_refused(self):
+        for price, want in (("33.1", "would trade at once"), ("32.5", "The order is at 32.5¢ already."), ("0", "more than 0¢"),
+                            ("x", "more than 0¢")):
+            d = self.look(price)
+            self.assertFalse(d["ok"], price)
+            self.assertIn(want, d["note"])
+        self.assertIn("not on your open list", self.look(oid="ABC")["note"])
+        self.near.known["ABC"] = "a-market-that-is-not-watched"
+        self.assertIn("does not place orders in this market", self.look(oid="ABC")["note"])
+        self.assertEqual(self.sent(), [])
+
+    def test_the_old_order_changed_after_the_review(self):
+        t = self.look()["ticket"]
+        self.ex.fill(self.old, 40)
+        d = self.o.handle("place", {"ticket": t})
+        self.assertEqual((d["ok"], d["note"]), (False, "A part of the old order filled after the review. Nothing was sent. Look at it again."))
+        t = self.look()["ticket"]
+        self.ex.fill(self.old, 60)
+        self.assertIn("it filled, or it was cancelled. Nothing was sent.", self.o.handle("place", {"ticket": t})["note"])
+        self.assertEqual(self.sent(), [])
+
+    def test_a_refused_new_order_leaves_the_old_one(self):
+        for mode, want in (("refuse", "gave no reason. The old order still rests."), ("vpn", "The old order still rests.")):
+            self.ex.mode = mode
+            d = self.move()
+            self.assertEqual((d["ok"], d["state"]), (False, "refused"), d)
+            self.assertIn(want, d["note"])
+        self.assertEqual((self.resting(), self.ex.cancels()), ([("BUY_LONG", .325, 100)], []))
+
+    def test_a_new_order_that_is_cut_to_the_money_comes_off_again(self):
+        self.ex.mode = "cut"
+        d = self.move()
+        self.assertEqual((d["ok"], d["state"]), (False, "refused"))
+        self.assertIn("cut the new order to 50 shares", d["note"])
+        self.assertIn("It is cancelled again, and the old order still rests.", d["note"])
+        self.assertEqual(self.resting(), [("BUY_LONG", .325, 100)])
+
+    def test_a_new_order_that_fills_at_once_or_in_part(self):
+        self.ex.mode = "part"
+        d = self.move()
+        self.assertEqual((d["ok"], d["state"]), (True, "moved"), d)
+        self.assertEqual(d["note"], "Placed, but only 75 of 100 shares rest. 25 shares filled. The old order is cancelled.")
+        self.assertEqual(self.resting(), [("BUY_LONG", .33, 75.0)])
+        self.ex.mode, oid = "fill", self.ex.rows[-1]["id"]
+        d = self.move("32.9", oid)
+        self.assertIn("all of it filled already. The old order is cancelled.", d["note"])
+        self.assertEqual(self.resting(), [])
+
+    def test_a_lost_answer(self):
+        self.ex.mode = "lost"                                   # it never arrived: nobody knows, so the old one stays
+        d = self.move()
+        self.assertEqual((d["ok"], d["state"]), (False, "unknown"))
+        self.assertTrue(d["note"].endswith("The old order was not cancelled."), d["note"])
+        self.assertEqual((self.resting(), self.ex.cancels()), ([("BUY_LONG", .325, 100)], []))
+        self.clock.t += 61
+        self.ex.mode = "silent"                                 # it arrived, and it is found on the list
+        d = self.move()
+        self.assertEqual((d["ok"], d["state"]), (True, "moved"), d)
+        self.assertEqual(self.resting(), [("BUY_LONG", .33, 100.0)])
+
+    def test_the_old_order_does_not_come_off(self):
+        self.ex.cancel_mode = "refuse"
+        d = self.move()
+        self.assertEqual((d["ok"], d["state"]), (False, "unknown"))
+        self.assertIn("The new order is in: Bid 100 shares at 33¢. But the old order was not cancelled, so both can rest now.", d["note"])
+        self.ex.cancel_mode, self.ex.gone_lag = "ok", 300.0
+        d = self.move("32.9", self.old)
+        self.assertEqual((d["ok"], d["state"]), (True, "cancel_sent"))
+        self.assertIn("it still lists it. Look again in one minute.", d["note"])
+        self.assertIn("not on your open list", self.look("33")["note"])         # and it is not moved a second time
+
+    def shares(self, qty=80, intent="ORDER_INTENT_SELL_LONG"):
+        """He holds shares, and an exit order offers all of them."""
+        self.ex.positions[OH] = qty
+        self.ex.books[OH][1]["0.345"] = str(qty)
+        return self.ex.rest(OH, intent, "0.345", qty)
+
+    def test_shares_that_he_sells_are_never_offered_two_times(self):
+        oid = self.shares()
+        d = self.look("33.1", oid)
+        self.assertEqual(d["lines"][1:], ["If all of it fills, you sell 80 of your 80 shares for $26.48.",
+                                          "The old order is cancelled first, so that your shares are never offered two times. Then the new one goes."])
+        d = self.o.handle("place", {"ticket": d["ticket"]})
+        self.assertEqual((d["ok"], d["state"]), (True, "moved"), d)
+        self.assertEqual(self.sent(), ["cancel", "place"])
+        self.assertEqual(self.resting(), [("BUY_LONG", .325, 100), ("SELL_LONG", .331, 80.0)])
+        old, new = (o for o in self.ex.rows if o["intent"].endswith("SELL_LONG"))
+        self.assertLessEqual(old["to"], new["from"])             # at no time did the two rest together
+
+    def test_a_cover_of_a_short_moves_the_same_way(self):
+        self.ex.positions[OH] = -60
+        self.ex.books[OH][0]["0.320"] = "60"
+        oid = self.ex.rest(OH, "ORDER_INTENT_SELL_SHORT", "0.320", 60)
+        d = self.move("33", oid)
+        self.assertEqual((d["state"], self.sent(), self.ex.placed()[0]["intent"]), ("moved", ["cancel", "place"], "ORDER_INTENT_SELL_SHORT"))
+
+    def test_an_exit_order_that_does_not_come_off_is_not_followed(self):
+        oid = self.shares()
+        self.ex.gone_lag = 300.0
+        d = self.move("33.1", oid)
+        self.assertEqual((d["ok"], d["state"]), (True, "cancel_sent"))
+        self.assertIn("it still lists it. The new order was not sent. Rest it from the Shares tab in one minute.", d["note"])
+        self.ex.gone_lag, self.ex.cancel_mode = 0.0, "refuse"
+        self.clock.t += 700
+        oid = self.shares()
+        d = self.move("33.1", oid)
+        self.assertFalse(d["ok"])
+        self.assertIn("The order still rests. The new order was not sent.", d["note"])
+        self.assertEqual(self.ex.placed(), [])
+
+    def test_an_exit_order_that_fills_on_the_way_is_not_followed(self):
+        oid, real = self.shares(), self.ex._cancel
+
+        def fills_first(i, body):
+            self.ex.fill(i, 30)
+            return real(i, body)
+        d = self.look("33.1", oid)
+        self.ex._cancel = fills_first
+        d = self.o.handle("place", {"ticket": d["ticket"]})
+        self.assertEqual((d["ok"], self.ex.placed()), (False, []))
+        self.assertIn("a part of it can have filled. The new order was not sent. Look at the Shares tab.", d["note"])
+
+    def test_an_exit_order_whose_new_price_is_refused(self):
+        oid = self.shares()
+        d = self.look("33.1", oid)
+        self.ex.mode = "refuse"
+        d = self.o.handle("place", {"ticket": d["ticket"]})
+        self.assertFalse(d["ok"])
+        self.assertIn("The old order is cancelled, so these shares have no order now. Look at the Shares tab.", d["note"])
+
+
 class Serving(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.calls = []
@@ -620,7 +803,7 @@ class Serving(unittest.IsolatedAsyncioTestCase):
         p, him, me = self.srv.port, {"do-connecting-ip": "203.0.113.9"}, {"do-connecting-ip": "198.51.100.4"}
         for i in range(live.WRONG_KEYS):                               # on any of the ways in, together
             path = ("/live/data.json", "/live/mine.json", "/live/spots.json?key=guess")[i % 3]
-            self.srv.mine = lambda: {}
+            self.srv.his["/live/mine.json"] = lambda: {}
             self.assertEqual((await get(p, path, {**him, "X-Dash-Key": "guess"}))[0], 401)
         self.assertEqual((await get(p, "/live/data.json", {**him, "X-Dash-Key": "pw"}))[0], 429)       # right or not
         code, got = await post(p, "/live/order/place", headers={**GOOD, **him})

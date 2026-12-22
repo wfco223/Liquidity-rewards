@@ -94,6 +94,9 @@ QUARTER_S = 900
 QUARTERS_KEEP_S = 2 * 86400.0
 RIVER_N = 96                  # quarters of an hour sent for the Lock Screen picture: 24 hours
 RIVER_MIN_S = 60.0            # a quarter measured for less than this is not known
+DROP_N = 24                   # "before", for what dropped: the best quarter of the last six hours (recorder/drops.py)
+SIDES_KEEP_S = 7 * 3600.0
+LATELY_S = 300.0              # what an order earns, smoothed over about five minutes: a short gap is no drop
 
 
 def num(v) -> float:
@@ -331,6 +334,8 @@ class Mine:
         self.covered: dict[str, float] = {}     # "hour start (s)" -> seconds measured
         # "start of a quarter of an hour (s)" -> [measured dollars, seconds measured, seconds that orders earned, all added up]
         self.quarters: dict[str, list[float]] = {}
+        # "slug|side" -> start of a quarter -> [measured dollars of his orders there, what that side's pool was a day]
+        self.sides: dict[str, dict[str, list[float]]] = {}
         self.paid: dict[str, dict] = {}         # "date|slug" -> {"usd", "status"}
         self.read_at = 0.0
         self.sample_at = 0.0
@@ -403,7 +408,7 @@ class Mine:
                 self._event(ms, "left", rec)
                 self.missing[oid] = {"at": now, "rec": {k: rec.get(k) for k in ("s", "side", "price", "qty",
                                                                                 "paid_s", "earned")}}
-            self.done.append({k: rec.get(k) for k in ("id", "s", "side", "price", "qty", *GOES_ON)} | {"left_ms": ms})
+            self.done.append({k: rec.get(k) for k in ("id", "s", "side", "price", "qty", "intent", *GOES_ON)} | {"left_ms": ms})
             touched.add(rec["s"])
         self.first = False
         self.read_at = now
@@ -648,6 +653,10 @@ class Mine:
                 quarter = self._quarter(now)
                 quarter[0] += usd
                 quarter[2] += dt
+                part = self.sides.setdefault(f"{slug}|{rec['side']}", {}).setdefault(
+                    str(int(now // QUARTER_S * QUARTER_S)), [0.0, 0.0])
+                part[0] += usd
+                part[1] = rec.get("pool") or 0.0
 
     def _quarter(self, now: float) -> list[float]:
         return self.quarters.setdefault(str(int(now // QUARTER_S * QUARTER_S)), [0.0, 0.0, 0.0])
@@ -674,7 +683,7 @@ class Mine:
         got = own_estimates(self.live.books.bids[slug], self.live.books.asks.get(slug) or {},
                             tick, term, recs)
         for rec, g in zip(recs, got):
-            rec.update(est_day=g["est_day"], share=g["share"], pays=g["pays"], why=g["why"])
+            rec.update(est_day=g["est_day"], share=g["share"], pays=g["pays"], why=g["why"], pool=term.get("side_pool") or 0.0)
             if rec["est_at_place"] is None:
                 self._predict(rec, g["est_day"], tick, term)
 
@@ -728,6 +737,11 @@ class Mine:
             self._accrue(slug, now)
             self._reprice(slug, now)
         self.ok = ok_now
+        if ok_now:
+            for rec in self.orders.values():
+                was = rec.get("lately")
+                rec["lately"] = rec["est_day"] if was is None else (
+                    was + (rec["est_day"] - was) * (1.0 - math.exp(-min(dt, GAP_MAX_S) / LATELY_S)))
         self._watch(now)
 
     def calibration(self) -> dict:
@@ -808,6 +822,51 @@ class Mine:
             out["n"].append(round(held / s, 1) if known else None)
         return out
 
+    # -- what dropped (recorder/drops.py says what to do about it) ---------------
+    def best_quarter(self, now: float) -> tuple[float, int] | None:
+        """The quarter of an hour with the most dollars of the last six
+        hours, the widest place of the picture on his Lock Screen: the
+        dollars a day, and when it began (s)."""
+        last = int(now // QUARTER_S)
+        got = [(v[0] * 86400.0 / v[1], q * QUARTER_S) for q in range(last - DROP_N + 1, last + 1)
+               if (v := self.quarters.get(str(q * QUARTER_S))) and v[1] >= RIVER_MIN_S]
+        return max(got, default=None)
+
+    def earned_at(self, start: int) -> dict[str, tuple[float, float | None]]:
+        """Dollars a day of each "slug|side" in the quarter that began at
+        `start`, and that side's pool then. A quarter from before the sides
+        were kept (2026-12-22) has the dollars of each market by the hour:
+        they go to the sides where he had orders then, the pool not known."""
+        usd, s, _held = self.quarters.get(str(start)) or (0.0, 0.0, 0.0)
+        if s <= 0:
+            return {}
+        out: dict[str, tuple[float, float | None]] = {
+            k: (t[str(start)][0] * 86400.0 / s, t[str(start)][1] or None) for k, t in self.sides.items() if str(start) in t}
+        hour = f"|{start // 3600 * 3600}"
+        by = {k[:-len(hour)]: v for k, v in self.hours.items() if k.endswith(hour)}
+        if sum(r for r, _pool in out.values()) >= 0.9 * usd * 86400.0 / s or sum(by.values()) <= 0:
+            return out
+        out, scale = {}, usd * 86400.0 / s / sum(by.values())
+        for slug, v in by.items():
+            there: dict[str, float] = {}
+            for o in [*self.by_market.get(slug, ()), *(d for d in self.done if d["s"] == slug and d["left_ms"] >= start * 1000)]:
+                if (o.get("first_ms") or 0) <= (start + QUARTER_S) * 1000 and (o.get("earned") or 0.0) > 0:
+                    there[o["side"]] = there.get(o["side"], 0.0) + o["earned"]
+            for side, x in there.items():
+                out[f"{slug}|{side}"] = (v * scale * x / sum(there.values()), None)
+        return out
+
+    def left_after(self, slug: str, side: str, ms: int) -> dict | None:
+        """The last order of his on this side that left the list after `ms`,
+        and `how`: "filled", "cancelled" (his tap on the page), "gone", or
+        "" while the trade record can still explain it."""
+        for d in reversed(self.done):
+            if d["s"] == slug and d["side"] == side and d["left_ms"] >= ms:
+                how = ("cancelled" if d.get("cancel_ms") else "filled" if (self.fills.get(d["id"]) or {}).get("all")
+                       else "" if d["id"] in self.missing else "gone")
+                return {**d, "how": how}
+        return None
+
     # -- what the page is sent -----------------------------------------------
     def view(self, now: float) -> dict:
         from .live import label
@@ -866,7 +925,7 @@ class Mine:
         """All that is kept from one start to the next: the file on the
         disk, and what a new copy of the server is handed at a deploy
         (recorder/handover.py)."""
-        return {"hours": self.hours, "covered": self.covered, "quarters": self.quarters, "paid": self.paid,
+        return {"hours": self.hours, "covered": self.covered, "quarters": self.quarters, "sides": self.sides, "paid": self.paid,
                 "orders": self.orders, "events": list(self.events), "done": list(self.done),
                 "notices": self.notices.rows, "fills": self.fills, "seen": self.seen,
                 "fills_from_ms": self.fills_from_ms, "missing": self.missing, "tape": self.tape}
@@ -884,6 +943,8 @@ class Mine:
             quarters = {str(int(k)): [float(v[0]), float(v[1]), float(v[2])] for k, v in (j.get("quarters") or {}).items()}
             if "quarters" not in j:
                 quarters = in_quarters(hours, covered, {str(k): float(v) for k, v in (j.get("paying") or {}).items()})
+            sides = {str(k): {str(int(q)): [float(v[0]), float(v[1])] for q, v in t.items()}
+                     for k, t in (j.get("sides") or {}).items()}
             paid, orders = dict(j.get("paid") or {}), dict(j.get("orders") or {})
             events, done = list(j.get("events") or []), list(j.get("done") or [])
             for rec in orders.values():
@@ -903,7 +964,7 @@ class Mine:
         except (AttributeError, TypeError, ValueError, IndexError, KeyError):
             return False
         self.hours, self.covered, self.paid, self.orders = hours, covered, paid, orders
-        self.quarters = quarters
+        self.quarters, self.sides = quarters, sides
         self.fills, self.seen, self.fills_from_ms, self.missing = fills, trades, since, missing
         self.tape = tape
         self.notices.take(j.get("notices"))
@@ -923,6 +984,8 @@ class Mine:
         self.hours = {k: v for k, v in self.hours.items() if float(k.rsplit("|", 1)[1]) >= horizon}
         self.covered = {k: v for k, v in self.covered.items() if float(k) >= horizon}
         self.quarters = {k: v for k, v in self.quarters.items() if float(k) >= now - QUARTERS_KEEP_S}
+        kept = {k: {q: v for q, v in t.items() if float(q) >= now - SIDES_KEEP_S} for k, t in self.sides.items()}
+        self.sides = {k: t for k, t in kept.items() if t}
         try:
             os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
             tmp = self.path + ".tmp"

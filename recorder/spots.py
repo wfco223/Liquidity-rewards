@@ -476,6 +476,31 @@ class Past:
         return {"avg": total / covered, "min": round(covered / 60.0, 1)}
 
 
+    def then(self, slug: str, when: float) -> tuple | None:
+        """The kept reading of the book at `when`: (time, midpoint, bids,
+        asks), each side as far as the Target Size. None when it is not
+        known, or a side was empty."""
+        got = None
+        for snap in self.snaps.get(slug, ()):
+            if snap[0] > when:
+                break
+            got = snap
+        return got if got is not None and got[1] not in (None, UNKNOWN) else None
+
+    def paid_part(self, slug: str, target: float, end: float, window_s: float) -> tuple[float, float] | None:
+        """In which part of the `window_s` before `end` both sides held the
+        Target Size, so that the market paid, and the minutes known of it."""
+        snaps, paid, known = list(self.snaps.get(slug, ())), 0.0, 0.0
+        for i, snap in enumerate(snaps):
+            lo, hi = max(snap[0], end - window_s), min(snaps[i + 1][0] if i + 1 < len(snaps) else max(self.at, snap[0]), end)
+            if hi <= lo or snap[1] == UNKNOWN:
+                continue
+            known += hi - lo
+            if snap[1] is not None and all(sum(q for _p, q in side) >= target - EPS for side in snap[2:4]):
+                paid += hi - lo
+        return (paid / known, known / 60.0) if known >= PAST_EVERY_S else None
+
+
 class History:
     """Best prices and trades of the last hours, for 'how stable'."""
 

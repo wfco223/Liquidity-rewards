@@ -66,7 +66,7 @@ from .live import Live, Server, port_from
 from .mine import EARNINGS_EVERY_S, MINE_EVERY_S, Account, Mine, leaving, utc_day
 from .sink import Chunk, GitHubStore, LocalStore, Spool, iso
 from .spots import PAST_EVERY_S, WINDOWS, Past, levels_of, new_order, pair_of, rows as spot_rows
-from . import handover, refill, shares, summary, value
+from . import drops, handover, refill, shares, summary, value
 from .terms import HOST as TERMS_HOST, Terms
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -235,6 +235,7 @@ class Runner:
         self.look_again = False       # an order tap wants the open list read at once
         self._spots_cache: dict = {}
         self._avg_cache: dict[tuple, tuple] = {}
+        self._drops_cache = None
         self._widget_cache = None
         self.stop = asyncio.Event()
         self._upload_lock = asyncio.Lock()
@@ -659,18 +660,22 @@ class Runner:
                         levels_of(self.live.books.asks.get(slug) or {}, False))
         return None
 
-    def estimate_now(self, slug: str, side: str, price: float, qty: float) -> dict | None:
+    def estimate_now(self, slug: str, side: str, price: float, qty: float, old_price: float = 0.0,
+                     old_qty: float = 0.0) -> dict | None:
         """What one new order would earn a day: the average over the last
         six hours of readings, and the book now with the reason when it
-        earns nothing."""
+        earns nothing. With an `old_...` order of his on that side it is
+        the move of that order: the book now is taken without it."""
         term = self.terms.by_slug.get(slug)
         if term is None:
             return {"program": False} if self.terms.by_slug else None
         if slug not in self.live.books.bids:
             return None
         tick = self.live.tick.get(slug, 0.01)
-        one = new_order(self.live.books.bids[slug], self.live.books.asks.get(slug) or {}, tick, term,
-                        side, price, qty)
+        book = {"bid": self.live.books.bids[slug], "ask": self.live.books.asks.get(slug) or {}}
+        if old_qty > 0:
+            book[side] = shares.without(book[side], [{"price": old_price, "qty": old_qty}], tick)
+        one = new_order(book["bid"], book["ask"], tick, term, side, price, qty)
         past = self.past.order(slug, side, price, qty, tick, term, time.time(), WINDOWS[-1][1])
         return {"program": True, "now": one["est_day"], "why": one["why"],
                 "avg": past["avg"] if past else None, "min": past["min"] if past else 0.0}
@@ -807,6 +812,81 @@ class Runner:
         self._spots_cache[key] = (now, got)
         return got
 
+    def _market_now(self, slug: str, now: float) -> dict:
+        """One market as shares.ways_out asks for it: the live book, the
+        terms, his orders there, and how often an order there fills."""
+        m, term, tick = self.mine, self.terms.by_slug.get(slug), self.live.tick.get(slug, 0.01)
+        recent = self.live.hist.events(slug, int(now * 1000))
+
+        def fills_day(side: str, price: float) -> float:
+            money = price if side == "bid" else 1.0 - price
+            return 0.0 if self.value is None else self.value.fills_day(slug, side, tick, money, *recent)
+
+        def average(side: str, price: float, qty: float) -> float | None:
+            # one new reading a minute: the sum over six hours of them is kept that long
+            key = (slug, side, price, qty)
+            was = self._avg_cache.get(key)
+            if was is None or now - was[0] > 60.0:
+                got = self.past.order(slug, side, price, qty, tick, term, now, WINDOWS[-1][1])
+                if len(self._avg_cache) > 200:
+                    self._avg_cache.clear()
+                was = self._avg_cache[key] = (now, got["avg"] if got else None)
+            return was[1]
+
+        return {"net": m.net.get(slug, 0.0), "bids": self.live.books.bids[slug],
+                "asks": self.live.books.asks.get(slug) or {}, "tick": tick, "term": term,
+                "his": [o for o in m.by_market.get(slug, ()) if not leaving(o, now)],
+                "fills_day": fills_day, "average": average}
+
+    def drops_view(self) -> dict:
+        """What /live/drops.json answers, worked out at most once in three
+        seconds: what his orders earn less than in the best quarter of an
+        hour of the last six hours, and what he can do about it
+        (recorder/drops.py). Only a page with a key has it."""
+        from .live import label
+        now, m = time.time(), self.mine
+        if self._drops_cache and now - self._drops_cache[0] < 3.0:
+            return self._drops_cache[1]
+        resting = [o for o in m.orders.values() if not leaving(o, now)]
+        best = m.best_quarter(now)
+        ready = bool(m.read_at and self.terms.by_slug)
+        out = {"now_ms": int(now * 1000), "read_at_ms": int(m.read_at * 1000), "error": m.error, "ready": ready, "ok": m.ok,
+               "orders": len(resting), "earning": sum(1 for o in resting if o["pays"]), "loose": m.loose(now),
+               "est_day": sum(o["est_day"] for o in resting), "best_day": best[0] if best else None,
+               "best_ms": best[1] * 1000 if best else 0, "rows": [], "yours": 0, "yours_day": 0.0, "other_day": 0.0}
+        if ready and m.ok:
+            start = best[1] if best else int(now)
+            was, own = m.earned_at(start) if best else {}, {}
+            for key in sorted({*was, *(f"{o['s']}|{o['side']}" for o in resting)}):
+                slug, side = key.rsplit("|", 1)
+                if slug not in self.live.books.bids:
+                    continue
+                mk, (rate, pool) = self._market_now(slug, now), was.get(key, (0.0, None))
+                mk["fill_cost"] = lambda side, price, qty, tick=mk["tick"]: (
+                    0.0 if self.value is None else self.value.fill_cost(side, price, qty, tick))
+                left = None if any(o["side"] == side for o in mk["his"]) else m.left_after(slug, side, start * 1000)
+                if left is not None and rate >= drops.MIN_DAY and not own:
+                    own = {r["s"]: r for r in self.shares_view()["rows"]} or {"": None}
+                target = mk["term"]["target"] if mk["term"] else 0.0
+                r = drops.row(mk, side, rate, now, pool, self.past.then(slug, start + 450.0), left,
+                              sum(f[2] for f in m.tape.get(slug, {}).values() if f[1] == side and f[0] >= start * 1000),
+                              own.get(slug), m.free_usd,
+                              lambda: self.past.paid_part(slug, target, now, WINDOWS[1][1]),
+                              lambda: self.past.paid_part(slug, target, now, WINDOWS[0][1]))
+                if r is None:
+                    continue
+                if r["state"] == "yours":
+                    out["yours"] += 1
+                    out["yours_day"] += rate
+                    continue
+                group, name = label(slug)
+                out["rows"].append({"s": slug, "group": group, "name": name, **r})
+            out["rows"] = drops.together(out["rows"])
+            if best:                                # what the rows do not show, so that all of it adds up
+                out["other_day"] = best[0] - out["est_day"] - out["yours_day"] - sum(r["was"] - r["now"] for r in out["rows"])
+        self._drops_cache = (now, out)
+        return out
+
     def shares_view(self) -> dict:
         """What /live/shares.json answers: each market where he has shares,
         with the ways out of them (recorder/shares.py). Only a page with a
@@ -826,39 +906,14 @@ class Runner:
         total = sum(usd.values())
         # the part of his money that is in shares: how much a dollar more of free money would do for him
         used = total / (total + m.free_usd) if m.free_usd is not None and total + m.free_usd > 0 else 0.0
-        def market(slug: str) -> dict:
-            """One market as shares.ways_out asks for it."""
-            term, tick = self.terms.by_slug.get(slug), self.live.tick.get(slug, 0.01)
-            recent = self.live.hist.events(slug, int(now * 1000))
-
-            def fills_day(side: str, price: float) -> float:
-                money = price if side == "bid" else 1.0 - price
-                return 0.0 if self.value is None else self.value.fills_day(slug, side, tick, money, *recent)
-
-            def average(side: str, price: float, qty: float) -> float | None:
-                # one new reading a minute: the sum over six hours of them is kept that long
-                key = (slug, side, price, qty)
-                was = self._avg_cache.get(key)
-                if was is None or now - was[0] > 60.0:
-                    got = self.past.order(slug, side, price, qty, tick, term, now, WINDOWS[-1][1])
-                    if len(self._avg_cache) > 200:
-                        self._avg_cache.clear()
-                    was = self._avg_cache[key] = (now, got["avg"] if got else None)
-                return was[1]
-
-            return {"net": m.net.get(slug, 0.0), "bids": self.live.books.bids[slug],
-                    "asks": self.live.books.asks.get(slug) or {}, "tick": tick, "term": term,
-                    "his": [o for o in m.by_market.get(slug, ()) if not leaving(o, now)],
-                    "fills_day": fills_day, "average": average}
-
         rows = []
         for slug, net in held.items():
             group, name = label(slug)
             row = {"s": slug, "group": group, "name": name, "qty": round(abs(net), 2), "long": net > 0,
                    "worth": usd[slug], "paid": m.paid_for(slug), "known": slug in self.live.books.bids, "orders": []}
             if row["known"]:
-                other, one = pair_of(slug), market(slug)
-                pair = market(other) if net < 0 and other in self.live.books.bids else None
+                other, one = pair_of(slug), self._market_now(slug, now)
+                pair = self._market_now(other, now) if net < 0 and other in self.live.books.bids else None
                 row.update(shares.ways_out(paid=row["paid"], used=used, pair=pair, **one))
                 for s, d, side in ((slug, one, row["side"]), (other, pair, "ask")):
                     row["orders"] += [{"s": s, **{k: o[k] for k in ("id", "side", "price", "qty", "est_day", "pays", "why")}}
@@ -909,6 +964,7 @@ class Runner:
                                          mine=(lambda: self.mine.view(time.time()))
                                          if self.mine is not None else None,
                                          shares=self.shares_view if self.mine is not None else None,
+                                         drops=self.drops_view if self.mine is not None else None,
                                          widget=self.widget_view
                                          if self.env.get("RECORDER_WIDGET", "1") != "0"
                                          else None,
@@ -966,8 +1022,8 @@ class TapSide:
     def step(self, slug: str) -> float | None:
         return self.r.live.tick.get(slug)
 
-    def estimate(self, slug: str, side: str, price: float, qty: float) -> dict | None:
-        return self._there(self.r.estimate_now, slug, side, price, qty)
+    def estimate(self, slug: str, side: str, price: float, qty: float, *old) -> dict | None:
+        return self._there(self.r.estimate_now, slug, side, price, qty, *old)
 
     def market_of(self, order_id: str) -> str:
         return self._there(lambda: (self.r.mine.orders.get(order_id) or {}).get("s", ""))
@@ -986,6 +1042,7 @@ class TapSide:
 
     def changed(self) -> None:
         self._there(lambda: self.r.mine.stir(time.time()))
+        self.r._drops_cache = None
         self.r.look_again = True
 
 
