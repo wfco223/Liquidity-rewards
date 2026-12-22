@@ -1,8 +1,8 @@
 {
- "written": "2026-12-22T23:00:01Z",
+ "written": "2026-12-22T23:15:01Z",
  "boot": "6b2aeefb",
  "started": "2026-12-22T21:43:23Z",
- "uptime_hours": 1.28,
+ "uptime_hours": 1.53,
  "read_only": true,
  "markets": {
   "listed": 162,
@@ -29,28 +29,32 @@
   }
  },
  "counts": {
-  "frames": 50469,
-  "books_same": 1257,
+  "frames": 59703,
+  "books_same": 1574,
   "books_full": 324,
-  "books_changed": 48729,
-  "trades": 159,
+  "books_changed": 57637,
+  "trades": 168,
   "unknown": 0,
   "refused": 0,
   "bad": 0
  },
- "lines": 50489,
- "files_cut": 6,
+ "lines": 59627,
+ "files_cut": 7,
  "last_frame_age_s": 0.0,
  "lag_ms": {
   "samples": 5000,
-  "p50": 115.4,
-  "p95": 167.6
+  "p50": 110.8,
+  "p95": 158.9
  },
  "trade_check": {
-  "markets_with_trades": 8,
-  "agree": 5,
-  "differ": 3,
+  "markets_with_trades": 14,
+  "agree": 10,
+  "differ": 4,
   "differ_sample": {
+   "enwc-uspres-nom-rep-2028-vivram": [
+    "0",
+    "7006.00"
+   ],
    "pvwc-usp-mn-2028-11-07-rep": [
     "0",
     "5531.0"
@@ -66,8 +70,8 @@
   }
  },
  "rest_check": {
-  "reads": 302,
-  "same_version_equal": 287,
+  "reads": 361,
+  "same_version_equal": 344,
   "same_version_differ": 0,
   "errors": 0,
   "http_429": 0,
@@ -75,18 +79,18 @@
  },
  "files": {
   "store": "wfco223/Liquidity-rewards branch recorder-data",
-  "files_uploaded": 7,
-  "bytes_uploaded": 1521245,
+  "files_uploaded": 8,
+  "bytes_uploaded": 1792231,
   "files_waiting": 0,
   "bytes_waiting": 0,
   "files_lost": 0,
   "lost_sample": [],
-  "last_file": "rec/2026-12-22/20261222T224500Z-6b2aeefb-00005.jsonl.gz",
-  "last_file_ms": 1797980401600,
+  "last_file": "rec/2026-12-22/20261222T230000Z-6b2aeefb-00006.jsonl.gz",
+  "last_file_ms": 1797981301411,
   "last_error": ""
  },
  "reward_list": {
-  "read": "2026-12-22T22:43:26Z",
+  "read": "2026-12-22T23:13:27Z",
   "markets": 695,
   "files": 1,
   "last_file": "terms/2026-12-22/20261222T214324Z.json.gz",
