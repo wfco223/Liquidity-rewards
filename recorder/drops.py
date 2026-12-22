@@ -52,13 +52,22 @@ that depends on its place in the line (value.PLACE):
             of the ways that bring back what it earned before, or else at
             least HALF of the most that can be had, the one whose fills
             cost least. For more shares: the fewest that do it.
+
+NOT NEEDED (owner, the same day, of support orders on sides that have
+enough shares without them: "add situations like that in the recommended
+tab to cancel"). An order that only holds the Target Size earns nothing
+itself. When the other orders held the size for ALONE_S without a gap, and
+hold SPARE more than it now, the tab proposes to cancel it. In 42 hours of
+recorded books, state sides like that were short for 2.5% of the next six
+hours (3,595 cases). One order a side at a time: two can each be spare
+alone and not together.
 """
 
 from __future__ import annotations
 
 import math
 
-from .shares import BETTER_DAY, without
+from .shares import BETTER_DAY, QTY_EPS, without
 from .spots import EPS, FAR_W, in_band, levels_of, own_estimates
 from .value import place
 from .words import cents, count, usd
@@ -74,6 +83,7 @@ HALF = 0.5
 RARE = 0.05                   # an order that fills less often than this part of one at the best price "almost never" fills
 STEPS = 12                    # how far behind the best price a place is looked for, in price steps
 SIZES = 20                    # more shares are tried in this many parts of the order that he has
+ALONE_S = 3 * 3600.0          # a support order is not needed after this long without a need for it
 COMES_BACK = 0.5
 STARTS = 2                    # a market that began to pay this many times in the last hour "starts and stops"
 CLOSING = ("SELL_LONG", "SELL_SHORT")      # an order that takes shares out: its fill is no cost, and it is not cancelled
@@ -546,6 +556,44 @@ def row(m: dict, side: str, was: float, now_s: float, pool_then: float | None = 
     if not got["why"] and lately >= HALF * was:
         return None                                   # it only earned less for a short time: nothing to tell
     return {**out, "state": "back", "starts": flickers(part), "order": o["id"], **got}
+
+
+def takes_out(m: dict, o: dict) -> bool:
+    net = m.get("net") or 0.0
+    return o.get("intent") in CLOSING or (net >= QTY_EPS if o["side"] == "ask" else net <= -QTY_EPS)
+
+
+def not_needed(m: dict, side: str, held_for) -> dict | None:
+    """The support order of his on this side with the most money that the
+    side does not need, as a row; else None. `held_for(order)`: for how
+    many seconds up to now the side held the Target Size without it."""
+    if m["term"] is None or now_of(m)["mid"] is None:
+        return None
+    target = m["term"]["target"]
+    for o in sorted((o for o in m["his"] if o["side"] == side and o.get("holds") and o.get("far")), key=held_money, reverse=True):
+        if takes_out(m, o):
+            continue
+        key = "bids" if side == "bid" else "asks"
+        rest = now_of({**m, key: without(m[key], [o], m["tick"])})
+        have = rest["have"].get(side, 0.0)
+        if have < (1.0 + SPARE) * target - EPS or held_for(o) < 0.99 * ALONE_S:
+            continue
+        net, others = m.get("net") or 0.0, sum(x["est_day"] for x in m["his"] if x["id"] != o["id"])
+        say = f"It earns nothing itself. A cancel takes {usd(held_money(o))} off the orders that can fill."
+        if net >= QTY_EPS if side == "bid" else net <= -QTY_EPS:
+            say += f" A fill would add to the {count(abs(net))} shares that you {'have' if net > 0 else 'are short'} here."
+        say += (f" Your other orders here earn {usd(others)} a day. That stops if other people leave, and this tab then tells you."
+                if others >= 0.005 else " You have no other order that earns here.")
+        return {"side": side, "state": "spare", "was": 0.0, "now": 0.0, "gain": 0.0, "risk": 0.0, "fix": [], "since_ms": 0, "order": o["id"],
+                "orders": [{k: o[k] for k in ("id", "side", "price", "qty")}], "cancel": o["id"], "money": held_money(o),
+                "pool": m["term"].get("side_pool") or 0.0, "target": target, "have": now_of(m)["have"],
+                "why": f"This order holds the {side} side at its minimum of {count(target)} shares, and the side does not need it: it has {count(have)} "
+                       f"without this order, and it had enough for the last {span_words(ALONE_S / 60.0)}.", "say": say}
+    return None
+
+
+def held_money(o: dict) -> float:
+    return o["qty"] * (o["price"] if o["side"] == "bid" else 1.0 - o["price"])
 
 
 def together(rows: list[dict]) -> list[dict]:

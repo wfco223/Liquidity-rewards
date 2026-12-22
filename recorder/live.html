@@ -1083,11 +1083,11 @@
     var lost = r.was - r.now, w = el('p', 'why'), again = r.state === 'back' && !r.starts, tag;     // "starts": somebody's shares come and go
     nm.appendChild(el('small', '', SHORT[r.group] == null ? r.group : SHORT[r.group]));
     top.appendChild(nm);
-    top.appendChild(el('span', 'money' + (lost >= 0.005 && !again ? ' neg' : ''), again ? money(r.now) + ' a day' : lost >= 0.005 ? '\u2212' + money(lost) + ' a day' : '$0 a day'));
+    top.appendChild(el('span', 'money' + (lost >= 0.005 && !again ? ' neg' : ''), again ? money(r.now) + ' a day' : lost >= 0.005 ? '\u2212' + money(lost) + ' a day' : r.state === 'spare' ? money(r.money) : '$0 a day'));
     low.appendChild(el('span', 'what', r.orders.map(function (o) { return (o.side === 'bid' ? 'Bid ' : 'Ask ') + exact(o.qty) + ' at ' + pc(o.price); }).join(' · ')));
     if (!again && r.was >= 0.005) low.appendChild(el('span', 'pct', money(r.was) + ' \u2192 ' + (r.now >= 0.005 ? money(r.now) : '$0')));
     c.appendChild(top); c.appendChild(low);
-    tag = r.starts ? ['warn', 'Starts and stops'] : r.state === 'stopped' ? ['bad', 'Earns nothing since ' + hm(r.since_ms)] : r.state === 'gone' ? ['warn', 'Gone at ' + hm(r.since_ms)] : r.state === 'back' ? ['ok', 'Earns again'] : ['warn', 'Earns less'];
+    tag = r.starts ? ['warn', 'Starts and stops'] : r.state === 'stopped' ? ['bad', 'Earns nothing since ' + hm(r.since_ms)] : r.state === 'gone' ? ['warn', 'Gone at ' + hm(r.since_ms)] : r.state === 'back' ? ['ok', 'Earns again'] : r.state === 'spare' ? ['warn', 'Not needed now'] : ['warn', 'Earns less'];
     c.appendChild(el('div', 'l3')).appendChild(el('span', 'tag ' + tag[0], tag[1]));
     if (r.why) { w.textContent = r.why; c.appendChild(w); }
     if (r.say) c.appendChild(el('p', 'say', r.say));
@@ -1110,8 +1110,8 @@
   function fixFacts(box, r) {
     var t = el('div', 'facts'), add = function (k, v) { t.appendChild(el('span', '', k)); t.appendChild(el('b', '', v)); }, d = S.fix || {};
     r.orders.forEach(function (o) { add('Your ' + o.side, exact(o.qty) + ' at ' + pc(o.price)); });
-    if (d.best_ms) add('At ' + hm(d.best_ms), fine(r.was, 4) + ' a day');
-    add('Now', fine(r.now, 4) + ' a day');
+    if (d.best_ms && r.state !== 'spare') add('At ' + hm(d.best_ms), fine(r.was, 4) + ' a day');
+    if (r.state === 'spare') add('Money behind it', money(r.money)); else add('Now', fine(r.now, 4) + ' a day');
     if (r.pool != null) add('Reward for one side', money(r.pool) + ' a day');
     if (r.have && r.have.bid != null) {
       add('Shares that count, bids', shares(r.have.bid) + ' of ' + shares(r.target));
@@ -1137,7 +1137,8 @@
     $('flead').textContent = (d.best_day == null ? '' : 'Best 15 minutes of the past 6 hours: ' + money(d.best_day) + ' a day, at ' + hm(d.best_ms) + '. ')
       + d.earning + ' of ' + d.orders + ' orders earn.' + (d.ok ? '' : ' The data is not fresh, so nothing is judged now.') + (d.error ? ' ' + d.error : '');
     var can = d.rows.filter(function (r) { return r.fix.length || r.own; }), again = d.rows.filter(function (r) { return r.state === 'back' && can.indexOf(r) < 0; });
-    var not = d.rows.filter(function (r) { return can.indexOf(r) < 0 && r.state !== 'back'; }), sum = can.reduce(function (a, r) { return a + r.gain; }, 0);
+    var spare = d.rows.filter(function (r) { return r.state === 'spare'; });
+    var not = d.rows.filter(function (r) { return can.indexOf(r) < 0 && r.state !== 'back' && r.state !== 'spare'; }), sum = can.reduce(function (a, r) { return a + r.gain; }, 0);
     function group(title, side, list) {
       if (!list.length) return;
       var h = el('h2', '', title), k = el('div', 'card');
@@ -1146,12 +1147,13 @@
       frag.appendChild(h); frag.appendChild(k);
     }
     group('You can fix', sum >= 0.005 ? 'about ' + money(sum) + ' a day more' : '', can);
+    group('You can cancel', money(spare.reduce(function (a, r) { return a + r.money; }, 0)) + ' in orders', spare);
     group('You cannot fix', '', not);
     group('Earns again', '', again);
     var rest = [];
     if (d.yours) rest.push('You cancelled your order' + (d.yours === 1 ? '' : 's') + ' on ' + d.yours + (d.yours === 1 ? ' side: ' : ' sides: ') + '\u2212' + money(d.yours_day) + ' a day.');
-    if (d.rows.length && Math.abs(d.other_day) >= 0.05) rest.push('Small changes in your other orders: ' + (d.other_day > 0 ? '\u2212' : '+') + money(Math.abs(d.other_day)) + ' a day together.');
-    if (!d.rows.length && d.ok) rest.unshift(d.orders ? 'There is nothing to fix now.' : 'You have no open orders.');
+    if (d.rows.length > spare.length && Math.abs(d.other_day) >= 0.05) rest.push('Small changes in your other orders: ' + (d.other_day > 0 ? '\u2212' : '+') + money(Math.abs(d.other_day)) + ' a day together.');
+    if (d.rows.length === spare.length && d.ok) rest.unshift(d.orders ? 'There is nothing to fix now.' : 'You have no open orders.');
     if (rest.length) frag.appendChild(el('p', 'lead', rest.join(' ')));
     var more = (d.loose || 0) - can.filter(function (r) { return r.own; }).length;       // those have their button above
     if (more > 0) {

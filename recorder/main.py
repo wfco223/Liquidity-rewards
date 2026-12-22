@@ -1047,6 +1047,16 @@ class Runner:
                     continue
                 group, name = label(slug)
                 out["rows"].append({"s": slug, "group": group, "name": name, **r})
+            # a market with something to fix, or that stopped, keeps its shares
+            busy = {r["s"] for r in out["rows"] if r["fix"] or r["state"] in ("stopped", "back")}
+            for slug in sorted({o["s"] for o in resting if o.get("holds")} - busy):
+                if slug not in self.live.books.bids:
+                    continue
+                mk, (group, name) = self._market_now(slug, now), label(slug)
+                for side in ("bid", "ask"):
+                    r = drops.not_needed(mk, side, lambda o: self.past.held_for(slug, o, mk["tick"], mk["term"], now, drops.ALONE_S))
+                    if r is not None:
+                        out["rows"].append({"s": slug, "group": group, "name": name, **r})
             out["rows"] = drops.together(out["rows"])
             if best:                                # what the rows do not show, so that all of it adds up
                 out["other_day"] = best[0] - out["est_day"] - out["yours_day"] - sum(r["was"] - r["now"] for r in out["rows"])
