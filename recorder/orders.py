@@ -20,6 +20,12 @@ the page's order calls do, each from one tap of his:
              and never a second order.
     cancel   takes one order of his off.
 
+A MOVE (the Recommended tab, 2026-12-22) is a review and a place too: an
+order of his, the same shares at another price. The new order goes first,
+and the old one is cancelled only when the new one rests, all of it. For
+an order that takes shares out it is the other way round: the old one goes
+first, because shares that are offered two times can be sold two times.
+
 The orders go through v3/orders.py, this repository's one way to the
 order endpoints, so its rails hold: post-only (an order rests or is
 refused, it never trades on arrival), good-till-cancelled, the price
@@ -59,7 +65,7 @@ import re
 import secrets
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from v3.api import GATEWAY, TRADE_API, Client, to_num
 from v3.intents import BUY_LONG, BUY_SHORT, SELL_LONG, SELL_SHORT
@@ -68,9 +74,10 @@ from v3.scoring import Book
 
 from .live import label
 from .mine import fills_of
-from .shares import TAKER_FEE, taker_fee
+from .shares import QTY_EPS, TAKER_FEE, taker_fee
 from .spots import pair_of
 from .terms import is_econ
+from .words import cents, count, shares, usd
 
 EPS = 1e-9
 TICKET_S = 180.0              # a review is good for this long
@@ -89,23 +96,6 @@ NOTHING_SENT = " Nothing was sent."
 
 
 # -- words ---------------------------------------------------------------------
-
-def cents(p: float) -> str:
-    return f"{p * 100:.1f}".removesuffix(".0") + "¢"
-
-
-def usd(x: float) -> str:
-    return f"${x:,.2f}"
-
-
-def count(q: float) -> str:
-    text = f"{q:,.2f}"
-    return text.rstrip("0").rstrip(".") if "." in text else text
-
-
-def shares(q: float) -> str:
-    return count(q) + (" share" if abs(q - 1.0) < EPS else " shares")
-
 
 def title_of(side: str, price: float, qty: float) -> str:
     return f"{'Bid' if side == 'bid' else 'Ask'} {shares(qty)} at {cents(price)}"
@@ -421,11 +411,12 @@ class Orders:
                               f"makes you short there.")
         return plan
 
-    def _reward(self, slug: str, side: str, price: float, qty: float) -> tuple[str, str]:
+    def _reward(self, slug: str, side: str, price: float, qty: float, off: tuple = ()) -> tuple[str, str]:
         """The reward in one line (the average over time, his choice of
-        2026-12-21), and why, when the order would earn nothing now."""
+        2026-12-21), and why, when the order would earn nothing now. `off`:
+        the order of his (its price, its shares) in whose place it goes."""
         try:
-            e = self.near.estimate(slug, side, price, qty)
+            e = self.near.estimate(slug, side, price, qty, *off)
         except Exception:  # noqa: BLE001 — information, never a gate
             e = None
         if e is None:
@@ -472,7 +463,7 @@ class Orders:
                 "title": now_title(side, plan.price, plan.qty), "go": "Buy back now" if side == "bid" else "Sell now",
                 "lines": lines, "notes": [*plan.notes, "This order trades at once."]}
 
-    def _ticket(self, slug: str, side: str, price: float, qty: float, kind: str, now: bool) -> dict:
+    def _ticket(self, slug: str, side: str, price: float, qty: float, kind: str, now: bool, **move) -> dict:
         ticket = secrets.token_urlsafe(16)
         with self.lock:
             for old in [k for k, t in self.tickets.items() if not t.busy]:
@@ -480,7 +471,7 @@ class Orders:
                     break
                 del self.tickets[old]                 # the oldest first
             self.tickets[ticket] = Ticket(self.clock(), {"slug": slug, "side": side, "price": price, "qty": qty,
-                                                         "kind": kind, "now": now})
+                                                         "kind": kind, "now": now, **move})
         group, name = label(slug)
         return {"ok": True, "state": "review", "ticket": ticket, "good_s": TICKET_S, "slug": slug,
                 "market": f"{name} ({group})", "side": side, "price": price, "qty": qty}
@@ -512,6 +503,14 @@ class Orders:
         notes = list(plan.notes)
         if abs(price - c / 100.0) > EPS:
             notes.insert(0, f"The price step of this market is {cents(look.step)}, so the price is now {cents(price)}.")
+        reward, more = self._more(slug, side, price, q, plan)
+        return {**self._ticket(slug, side, price, q, plan.kind, False), "title": title_of(side, price, q),
+                "go": "Place order", "lines": [x for x in (plan.does, reward) if x], "notes": notes + more}
+
+    def _more(self, slug: str, side: str, price: float, qty: float, plan: Plan, off: tuple = ()) -> tuple[str, list]:
+        """The reward line, and what else he must see: his money, a late
+        position, and why the order earns nothing."""
+        notes = []
         if plan.cost > 0:
             try:
                 power = self.client.buying_power()
@@ -527,11 +526,45 @@ class Orders:
         if ago is not None:
             notes.append(f"An order of yours here filled or left {ago:.0f} seconds ago. The exchange can be late "
                          f"with your position.")
-        reward, why = self._reward(slug, side, price, q)
-        if why:
-            notes.append(why)
-        return {**self._ticket(slug, side, price, q, plan.kind, False), "title": title_of(side, price, q),
-                "go": "Place order", "lines": [x for x in (plan.does, reward) if x], "notes": notes}
+        reward, why = self._reward(slug, side, price, qty, off)
+        return reward, notes + ([why] if why else [])
+
+    def review_move(self, order_id, price_cents) -> dict:
+        """The review of a move: an order of his that rests, the same
+        shares at another price."""
+        oid, c = str(order_id or "").strip(), number(price_cents)
+        if c is None or not 0.0 < c < 100.0:
+            return no("The price must be more than 0¢ and less than 100¢.")
+        try:
+            slug = self._slug_of(oid)
+            if slug and (is_econ(slug) or not self.allowed(slug)):
+                return no("This page does not place orders in this market.")
+            look = self._look(slug) if slug else None
+        except Exception as e:  # noqa: BLE001
+            return no(unread(e))
+        old = next((o for o in look.mine if o["id"] == oid), None) if look else None
+        if old is None or self._leaving(oid):
+            return no("That order is not on your open list. It filled, or it was cancelled before.")
+        side, qty = "bid" if old["side"] == "BUY" else "ask", old["size"]
+        price = snap_price(c / 100.0, look.step, old["side"])
+        if abs(price - old["price"]) < EPS:
+            return no(f"The order is at {cents(price)} already.")
+        plan = self._plan(slug, side, price, qty, self._without(look, old))
+        if plan.stop:
+            return no(plan.stop)
+        reward, more = self._more(slug, side, price, qty, plan, (old["price"], qty))
+        order = ("The new order goes first. The old one is cancelled when the new one rests." if plan.kind in (BUY_LONG, BUY_SHORT) else
+                 "The old order is cancelled first, so that your shares are never offered two times. Then the new one goes.")
+        return {**self._ticket(slug, side, price, qty, plan.kind, False, move=oid, was=old["price"]),
+                "title": f"Move the {side} for {shares(qty)} from {cents(old['price'])} to {cents(price)}",
+                "go": "Move order", "lines": [x for x in (reward, plan.does, order) if x], "notes": plan.notes + more}
+
+    @staticmethod
+    def _without(look: Look, old: dict) -> Look:
+        """What was read, as it is without this order of his."""
+        key = "bids" if old["side"] == "BUY" else "asks"
+        left = [(p, q - (old["size"] if abs(p - old["price"]) < EPS else 0.0)) for p, q in getattr(look, key)]
+        return replace(look, mine=[o for o in look.mine if o["id"] != old["id"]], **{key: [x for x in left if x[1] >= QTY_EPS]})
 
     def place(self, ticket) -> dict:
         with self.lock:
@@ -566,25 +599,27 @@ class Orders:
             with self.lock:
                 t.answer, t.busy, self.sending = answer, False, False
         title = (now_title if o["now"] else title_of)(o["side"], o["price"], o["qty"])
-        self.say(f"order tap: {title} in {o['slug']}: {answer['state']}")
+        self.say(f"order tap: {'move to ' if o.get('move') else ''}{title} in {o['slug']}: {answer['state']}")
         # one that rests shows itself in his list, and a trade at once in the trade record
         self._tell(lambda: self.near.tapped(o["slug"], o["side"], o["price"], o["qty"], answer["note"])
-                   if not (answer["state"] == "placed" or o["now"] and answer["ok"]) else None)
+                   if not (answer["state"] in ("placed", "moved") or o["now"] and answer["ok"]) else None)
         self._tell(self.near.changed)
         return answer
 
-    def cancel(self, order_id) -> dict:
-        oid = str(order_id or "").strip()
-        slug = ""
+    def _slug_of(self, oid: str) -> str:
+        """The market of an order of his; "" when it is not on the open list."""
         try:
             slug = self.near.market_of(oid) if oid else ""
         except Exception:  # noqa: BLE001 — the open list knows it too
-            pass
-        if oid and not slug:
-            try:
-                slug = next((o["market"] for o in self.client.open_orders() if o["id"] == oid), "")
-            except Exception as e:  # noqa: BLE001
-                return no(unread(e))
+            slug = ""
+        return slug or (next((o["market"] for o in self.client.open_orders() if o["id"] == oid), "") if oid else "")
+
+    def cancel(self, order_id) -> dict:
+        oid = str(order_id or "").strip()
+        try:
+            slug = self._slug_of(oid)
+        except Exception as e:  # noqa: BLE001
+            return no(unread(e))
         if not slug:
             return no("That order is not on your open list. It filled, or it was cancelled before.")
         self.client.last.sent, self.client.last.error = False, None
@@ -610,6 +645,8 @@ class Orders:
         """One order call of the page (recorder/live.py checked who asks)."""
         if op == "review" and body.get("now") is True:
             return self.review_now(body.get("slug"), body.get("side"), body.get("qty"))
+        if op == "review" and body.get("move"):
+            return self.review_move(body.get("move"), body.get("price"))
         if op == "review":
             return self.review(body.get("slug"), body.get("side"), body.get("price"), body.get("qty"))
         if op == "place":
@@ -633,8 +670,7 @@ class Orders:
 
     def _send(self, o: dict) -> dict:
         slug, side, price, qty = o["slug"], o["side"], o["price"], o["qty"]
-        key, buy = (slug, side), side == "bid"
-        held_ago = self.clock() - self.holds.get(key, -HOLD_S)
+        held_ago = self.clock() - self.holds.get((slug, side), -HOLD_S)
         if held_ago < HOLD_S:
             return no(f"The last order on this side got no clear answer {held_ago:.0f} seconds ago. Wait one minute, "
                       f"then look at My orders.{NOTHING_SENT}")
@@ -644,18 +680,26 @@ class Orders:
             return no(unread(e))
         if o["now"]:
             return self._send_now(o, look)
+        if o.get("move"):
+            return self._send_move(o, look)
         plan = self._plan(slug, side, price, qty, look)
         if plan.stop:
             return no(plan.stop + NOTHING_SENT)
         if plan.kind != o["kind"]:
             return no("Your position or your orders changed after the review." + NOTHING_SENT + " Review the order again.")
+        return self._rest(slug, side, price, qty, plan.kind, look, " Nothing rests.")
+
+    def _rest(self, slug: str, side: str, price: float, qty: float, kind: str, look: Look, none: str) -> dict:
+        """Place one order that rests, and find out what became of it.
+        `none`: what a refusal says at its end."""
+        key, buy = (slug, side), side == "bid"
         before = {x["id"] for x in look.mine}
         last = self.client.last
         last.sent, last.error = False, None
         self.at_hand[slug] = Book(tuple(look.bids), tuple(look.asks), look.step, self.clock())
         r = None
         try:
-            r = self.desk.place_resting(slug, "BUY" if buy else "SELL", price, qty, intent=plan.kind,
+            r = self.desk.place_resting(slug, "BUY" if buy else "SELL", price, qty, intent=kind,
                                         initiator="owner")
         except Exception as e:  # noqa: BLE001 — an answer that cannot be read is not a refusal
             last.error = e
@@ -670,7 +714,7 @@ class Orders:
             return self._settle(key, r.order_id, qty, float(r.resting_qty or 0.0))
         status = getattr(last.error, "status", None)
         if status is not None and 400 <= status < 500 and status != 408:
-            return no(refusal(last.error, "the order") + " Nothing rests.")
+            return no(refusal(last.error, "the order") + none)
         landed = self._landed(slug, buy, price, before)
         if landed is not None:
             return {"ok": True, "state": "placed", "id": landed["id"],
@@ -678,6 +722,77 @@ class Orders:
                             f"{title_of(side, landed['price'], landed['size'])}."}
         self.holds[key] = self.clock()
         return {"ok": False, "state": "unknown", "id": "", "note": self._unclear()}
+
+    def _send_move(self, o: dict, look: Look) -> dict:
+        """The same shares at another price, and never the exchange's own
+        change-order call. First what he read must still be so."""
+        slug, side, price, qty, oid = o["slug"], o["side"], o["price"], o["qty"], o["move"]
+        old = next((x for x in look.mine if x["id"] == oid), None)
+        if old is None or self._leaving(oid):
+            return no(f"The old order is not on your open list any more: it filled, or it was cancelled.{NOTHING_SENT}")
+        if abs(old["size"] - qty) >= QTY_EPS or abs(old["price"] - o["was"]) > EPS:
+            return no(f"A part of the old order filled after the review.{NOTHING_SENT} Look at it again.")
+        rest = self._without(look, old)
+        plan = self._plan(slug, side, price, qty, rest)
+        if plan.stop:
+            return no(plan.stop + NOTHING_SENT)
+        if plan.kind != o["kind"]:
+            return no(f"Your position or your orders changed after the review.{NOTHING_SENT} Look at it again.")
+        if plan.kind in (SELL_LONG, SELL_SHORT):
+            return self._move_shares(o)
+        got = self._rest(slug, side, price, qty, plan.kind, look, " The old order still rests.")
+        if got["state"] == "part" and not got.get("filled"):
+            # cut to his money: not the order that he read, so it comes off and the old one stays
+            back, cut = self.cancel(got["id"]), f"The exchange cut the new order to {shares(got['rests'])}, usually to the money that you have."
+            if back["ok"]:
+                return no(f"{cut} It is cancelled again, and the old order still rests.")
+            return {"ok": False, "state": "unknown", "id": got["id"],
+                    "note": f"{cut} It could not be cancelled again, so both orders can rest now. Look at My orders."}
+        if not got["ok"]:
+            return got if got["state"] == "refused" else {**got, "note": got["note"] + " The old order was not cancelled."}
+        return self._moved(got, self.cancel(oid), title_of(side, price, qty))
+
+    @staticmethod
+    def _moved(got: dict, off: dict, title: str) -> dict:
+        """The new order is in: what became of the old one."""
+        new = f"The new order is in: {title}." if got["state"] == "placed" else got["note"]
+        if off["state"] == "cancelled":
+            return {"ok": True, "state": "moved", "id": got["id"],
+                    "note": f"Moved: {title}. The old order is cancelled." if got["state"] == "placed" else f"{new} The old order is cancelled."}
+        if off["state"] == "gone":
+            return {"ok": True, "state": "part", "id": got["id"],
+                    "note": f"{new} The old order was not on the list any more: it can have filled. Look at the Shares tab."}
+        if off["state"] == "cancel_sent":
+            return {"ok": True, "state": "cancel_sent", "id": got["id"],
+                    "note": f"{new} The exchange took the cancel of the old one, but it still lists it. Look again in one minute."}
+        return {"ok": False, "state": "unknown", "id": got["id"],
+                "note": f"{new} But the old order was not cancelled, so both can rest now. Cancel the old one on My orders."}
+
+    def _move_shares(self, o: dict) -> dict:
+        """The move of an order that takes shares out: the old one goes
+        first. When a part of it filled on the way, nothing more is sent."""
+        slug, side, price, qty, oid = o["slug"], o["side"], o["price"], o["qty"], o["move"]
+        see, sent = " Look at the Shares tab.", " The new order was not sent."
+        had = self._filled(oid)
+        off = self.cancel(oid)
+        if off["state"] == "cancel_sent":
+            return {"ok": True, "state": "cancel_sent", "note": "The exchange took the cancel of the old order, but it still lists it."
+                                                               f"{sent} Rest it from the Shares tab in one minute."}
+        if not off["ok"]:
+            return {**off, "note": off["note"] + sent}
+        has = self._filled(oid)
+        if off["state"] == "gone" or had is None or has is None or has >= had + QTY_EPS:
+            return no(f"The old order is off your list, and a part of it can have filled.{sent}{see}")
+        bare = " The old order is cancelled, so these shares have no order now." + see
+        try:
+            look = self._look(slug)
+        except Exception:  # noqa: BLE001
+            return no("The exchange could not be read again." + sent + bare)
+        plan = self._plan(slug, side, price, qty, look)
+        if plan.stop or plan.kind != o["kind"]:
+            return no((plan.stop or "Your position changed.") + sent + bare)
+        got = self._rest(slug, side, price, qty, plan.kind, look, "")
+        return self._moved(got, off, title_of(side, price, qty)) if got["ok"] else {**got, "note": got["note"] + bare}
 
     def _send_now(self, o: dict, look: Look) -> dict:
         """The trade at once. He gets the price that he read or a better
@@ -769,7 +884,7 @@ class Orders:
             why = (f"{shares(filled)} filled." if filled else
                    "The exchange cut it, usually to the money that you have." if filled is not None else
                    "The exchange cut it, or a part of it filled.")
-            return {"ok": True, "state": "part", "id": oid,
+            return {"ok": True, "state": "part", "id": oid, "rests": resting, "filled": filled,
                     "note": f"Placed, but only {count(resting)} of {shares(qty)} rest. {why}"}
         if filled:
             return {"ok": True, "state": "filled", "id": oid,

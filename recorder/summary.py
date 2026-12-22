@@ -21,7 +21,7 @@ It never carries an order id, a key, a balance or a list of what he owns.
 RECORDER_WIDGET=0 turns it off.
 
 "Not in" means no resting order of his and no shares in that market. The
-sides are in the order of their EXPECTED VALUE, the same as the first tab
+sides are in the order of their EXPECTED VALUE, the same as "Where to rest"
 (owner, the same day: "bring the most positive ev to the top"): the
 reward less what fills cost (recorder/value.py). A side worth less than
 nothing is left out.

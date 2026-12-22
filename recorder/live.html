@@ -114,7 +114,7 @@
   #osaid2 { cursor: pointer; margin-top: 6px; }
   /* with orders on: the form, then the book, then the arithmetic */
   .panel.trades { display: flex; flex-direction: column; } .panel.trades .math { order: 1; }
-  /* the first tab: one side at a time, few words (owner, 2026-12-21) */
+  /* "Where to rest": one side at a time, few words (owner, 2026-12-21) */
   .seg.full { margin: 12px 0 8px; } .seg.full button { flex: 1; padding: 8px 6px; font-weight: 600; }
   .seg.full small { font-weight: 400; font-size: 13px; opacity: .85; margin-left: 4px; }
   .line { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 8px; color: var(--dim); font-size: 13px; }
@@ -136,7 +136,17 @@
   .way b { display: block; font-weight: 600; } .way span { display: block; font-size: 13px; color: var(--dim); margin-top: 1px; }
   .way.go { background: var(--accent); border-color: var(--accent); color: var(--on); } .way.go span { color: var(--on); opacity: .88; }
   .way:disabled { opacity: .55; }
-  @media (max-width: 374px) { .tabs { gap: 4px; } .tabs button { font-size: 13.5px; padding: 8px 2px; } .tabs small { margin-left: 2px; padding: 0 4px; } }
+  /* what dropped, and what to do about it: the tab that the page opens on (owner, 2026-12-22) */
+  .big { font-size: 27px; font-weight: 700; letter-spacing: -.01em; margin: 14px 0 0; font-variant-numeric: tabular-nums; }
+  .big small { font-size: 16px; font-weight: 400; color: var(--dim); letter-spacing: 0; }
+  .delta { font-size: 17px; font-weight: 600; margin: 1px 0 0; font-variant-numeric: tabular-nums; }
+  .delta.neg { color: var(--bad); } .delta.good { color: var(--ok); }
+  .spot .why { font-size: 14px; margin: 7px 0 0; line-height: 1.45; }
+  .spot .say { font-size: 14px; margin: 5px 0 0; line-height: 1.45; color: var(--dim); }
+  .tag.bad { color: var(--bad); border-color: var(--bad); }
+  @media (max-width: 480px) { .tabs { gap: 4px; } .tabs button { font-size: 13px; padding: 8px 2px; letter-spacing: -.01em; } .tabs small { margin-left: 2px; padding: 0 4px; font-size: 11px; min-width: 15px; } }
+  @media (max-width: 379px) { .tabs { gap: 3px; } .tabs button { font-size: 12px; padding: 8px 1px; } }
+  @media (max-width: 339px) { .tabs { gap: 2px; } .tabs button { font-size: 10.5px; padding: 8px 0; } }
 </style>
 </head>
 <body>
@@ -154,13 +164,22 @@
   </div>
 
   <div class="tabs" role="tablist">
-    <button type="button" id="tabb-rest" class="on" role="tab" aria-selected="true">Where to rest</button>
+    <button type="button" id="tabb-fix" class="on" role="tab" aria-selected="true">Recommended</button>
+    <button type="button" id="tabb-rest" role="tab" aria-selected="false">Where to rest</button>
     <button type="button" id="tabb-live" role="tab" aria-selected="false">Live</button>
     <button type="button" id="tabb-mine" role="tab" aria-selected="false">My orders</button>
     <button type="button" id="tabb-own" role="tab" aria-selected="false">Shares<small id="hcount" hidden></small></button>
   </div>
 
-  <section id="tab-rest">
+  <section id="tab-fix">
+    <p class="big" id="fnow" hidden></p>
+    <p class="delta" id="fdelta" hidden></p>
+    <p class="sub" id="flead">Waiting for the first read of your orders.</p>
+    <div id="fbox"></div>
+    <footer id="ffoot" hidden>These are estimates from the order book now. "Fills cost" is what orders like this one lose when they fill. A button shows you the exact order first. Nothing goes out before your second tap.</footer>
+  </section>
+
+  <section id="tab-rest" hidden>
     <div class="seg full" role="group" aria-label="Side">
       <button type="button" id="r-bid" class="on" aria-pressed="true">Bids</button>
       <button type="button" id="r-ask" aria-pressed="false">Asks</button>
@@ -287,7 +306,7 @@
   var POLL_MS = 1000, TRADES_SHOWN = 10, TRADES_MAX = 300;
   var S = { v: null, boot: null, markets: {}, labels: {}, trades: [], group: '', sort: 'name', paused: false,
             showAll: false, open: null, fails: 0, key: '', timer: null, busy: false, lastOk: 0, dirty: true,
-            tab: 'rest', stake: 100, rside: 'bid', kind: 'pays', stable: true, lowOut: false, rsort: 'ev', win: '6h', spots: null, spotsAt: 0, spotsBusy: false, rAll: false, mineAt: 0, mineBusy: false, mine: null, ownAt: 0, ownBusy: false, own: null };
+            tab: 'fix', fixAt: 0, fixBusy: false, fix: null, stake: 100, rside: 'bid', kind: 'pays', stable: true, lowOut: false, rsort: 'ev', win: '6h', spots: null, spotsAt: 0, spotsBusy: false, rAll: false, mineAt: 0, mineBusy: false, mine: null, ownAt: 0, ownBusy: false, own: null };
   try { S.key = localStorage.getItem('dash_key') || ''; S.stake = parseFloat(localStorage.getItem('rec_stake')) || 100;
     if (localStorage.getItem('rec_side') === 'ask') S.rside = 'ask'; } catch (e) {}
 
@@ -503,7 +522,7 @@
   // ---- an order from the page (recorder/orders.py) --------------------------
   // Two taps: "Review order" reads and answers with the exact order and a ticket; "Place order" sends the
   // ticket. The server places a ticket one time, however often it is asked, so a lost answer is asked again.
-  var O = { on: false, most: 0, side: 'bid', set: false, book: null, ticket: '', busy: false, cx: {}, quick: false, now: false };
+  var O = { on: false, most: 0, side: 'bid', set: false, book: null, ticket: '', busy: false, cx: {}, quick: false, now: false, move: '', way: null };
 
   function tap(op, body) {
     var ctl = new AbortController(), t = setTimeout(function () { ctl.abort(); }, 30000);
@@ -539,14 +558,14 @@
     $('oqty').value = String(Math.floor(Math.min(qty, O.most || qty) * 100 + 1e-6) / 100);
     O.set = true;
   }
-  function joinBest() {                          // the best price of the side, for the order size of the first tab
+  function joinBest() {                          // the best price of the side, for the order size of "Where to rest"
     var best = !O.set && O.book && (O.side === 'bid' ? O.book.bids : O.book.asks)[0];
     if (!best) return;
     var p = parseFloat(best[0]);
     put(p, S.stake / Math.max(O.side === 'bid' ? p : 1 - p, 0.001));
   }
   function openOrder(pre) {
-    O.book = null; O.set = false; O.ticket = ''; O.quick = O.now = false;
+    O.book = null; O.set = false; O.ticket = O.move = ''; O.quick = O.now = false; O.way = null;
     $('order').hidden = !O.on;
     document.querySelector('.panel').className = O.on ? 'panel trades' : 'panel';
     tell($('osaid'), O.busy ? 'Another order is on its way to the exchange.' : '');
@@ -555,13 +574,14 @@
     if (pre && pre.price > 0) put(pre.price, pre.qty);
     part('edit');
   }
-  // from the Shares tab the review starts by itself: one tap there, one tap here
-  function quick(r, way, now) {
-    openBook(way === r.pair ? r.other.s : r.s, function (box) { ownFacts(box, r); }, { side: way.side, price: way.price, qty: way.qty });
-    O.quick = true; O.now = now;
+  // from the Recommended and the Shares tab the review starts by itself: one tap there, one tap here
+  function start(slug, facts, way, now, move) {
+    openBook(slug, facts, { side: way.side, price: way.price, qty: way.qty });
+    O.quick = true; O.now = !!now; O.move = move || ''; O.way = way;
     if (O.busy) { part(''); return; }
     review();
   }
+  function quick(r, way, now) { start(way === r.pair ? r.other.s : r.s, function (box) { ownFacts(box, r); }, way, now); }
   function review() {
     if (O.busy) return;
     var slug = S.open, n = $('oqty').value.trim();
@@ -570,11 +590,11 @@
     busy(true); O.ticket = '';
     if (O.quick) part('');
     tell($('osaid'), 'Reading the market, your orders and your position…');
-    tap('review', O.now ? { slug: slug, side: O.side, qty: n, now: true } : { slug: slug, side: O.side, price: $('oprice').value.trim(), qty: n }).then(function (d) {
+    tap('review', O.now ? { slug: slug, side: O.side, qty: n, now: true } : O.move ? { move: O.move, price: $('oprice').value.trim() } : { slug: slug, side: O.side, price: $('oprice').value.trim(), qty: n }).then(function (d) {
       busy(false);
       if (S.open !== slug) return;
       if (!d.ok) {
-        if (!O.now) part('edit');
+        if (!O.now && !O.move) part('edit');
         tell($('osaid'), d.note || 'No answer from the server. Nothing was sent. Try again.', 'bad');
         return;
       }
@@ -584,6 +604,8 @@
       $('omarket').textContent = d.market;
       var box = $('olines'); box.replaceChildren();
       d.lines.forEach(function (t) { box.appendChild(el('p', '', t)); });
+      var w = O.way;                             // the same order as on the button that he tapped, not one that he typed
+      if (w && w.also && d.side === w.side && Math.abs(d.price - w.price) < 1e-6 && Math.abs(d.qty - w.qty) < 0.006) box.appendChild(el('p', '', w.also));
       d.notes.forEach(function (t) { box.appendChild(el('p', 'see', t)); });
       tell($('osaid'), ''); part('confirm');
     });
@@ -609,7 +631,7 @@
         if (S.open === slug) part(O.quick ? '' : 'edit');
         if (unsure) answer(slug, 'There is no clear answer. Look at My orders before you place it again.', 'see');
         else answer(slug, d.note, how(d));
-        S.mineAt = S.ownAt = 0;
+        S.mineAt = S.ownAt = S.fixAt = 0;
       });
     })();
   }
@@ -623,7 +645,7 @@
     if (S.open) { openOrder(); book(); }
     redraw();
   }
-  function redraw() { if (S.mine) drawMine(S.mine); if (S.own) drawOwn(S.own); }
+  function redraw() { if (S.mine) drawMine(S.mine); if (S.own) drawOwn(S.own); if (S.fix) drawFix(S.fix); }
   function cancelButton(r) {
     var b = el('button', 'cx'), now = O.cx[r.id];
     b.type = 'button';
@@ -642,7 +664,7 @@
       tap('cancel', { id: r.id }).then(function (d) {
         delete O.cx[r.id];
         answer(r.s, d.note || 'No answer from the server. Look again in one minute.', how(d));
-        redraw(); if (S.tab === 'own') getOwn(); else getMine();
+        redraw(); if (S.tab === 'own') getOwn(); else if (S.tab === 'fix') getFix(); else getMine();
       });
     });
     return b;
@@ -961,7 +983,7 @@
   function loose(n) { $('hcount').hidden = !n; $('hcount').textContent = n || ''; }
   function exact(x) { return x >= 1000 ? Math.round(x).toLocaleString('en-US') : String(Math.round(x * 100) / 100); }
   function plus(x) { return (x <= -0.005 ? '\u2212' : '+') + money(Math.abs(x)); }
-  function sure(w) { return w.avg_day == null ? w.est_day : Math.min(w.avg_day, w.est_day); }     // the reward, as on the first tab
+  function sure(w) { return w.avg_day == null ? w.est_day : Math.min(w.avg_day, w.est_day); }     // the reward, as on "Where to rest"
   function word(w) { return w.side === 'bid' ? 'bid ' : 'ask '; }
   function wayButton(r, k, best) {
     var w = r[k], now = k === 'now', b = el('button', 'way' + (best ? ' go' : '')), pay = now ? 0 : sure(w);
@@ -1040,15 +1062,111 @@
     $('hfoot').textContent = n ? 'The filled button is the best choice now, by expected value: the reward and the price of an order that rests, against the money that you get at once. A trade at once pays the fee of the exchange. Nothing goes out before your second tap. These are estimates.' : '';
   }
 
+  // ---- recommended: what earns less than before, and what to do (recorder/drops.py) ----
+  function hm(ms) { return new Date(ms).toLocaleTimeString('en-US', { timeZone: ET, hour: 'numeric', minute: '2-digit' }); }
+  function getFix() {
+    S.fixBusy = true;
+    ask('/live/drops.json').then(function (d) { S.fixBusy = false; S.fixAt = Date.now(); drawFix(d); }).catch(function (e) {
+      S.fixBusy = false; S.fixAt = Date.now() - 2000;
+      if (String(e && e.message) !== 'HTTP 404') return;
+      $('flead').textContent = 'Your orders are not on. The server shows them only when a page key (DASH_PASSWORD) is set and the exchange keys are set.';
+      if (!S.fixNone && S.tab === 'fix') setTab('rest');        // a page with no orders opens on the next tab
+      S.fixNone = true;
+    });
+  }
+  function fixRow(r) {
+    var c = el('div', 'spot'), top = el('div', 'pair'), low = el('div', 'pair'), nm = el('b', '', (r.group === 'States' ? r.name.replace('Democrat', 'Dem').replace('Republican', 'Rep') : r.name) + ' ');
+    var lost = r.was - r.now, w = el('p', 'why'), tag;
+    nm.appendChild(el('small', '', SHORT[r.group] == null ? r.group : SHORT[r.group]));
+    top.appendChild(nm);
+    top.appendChild(el('span', 'money' + (lost >= 0.005 && r.state !== 'back' ? ' neg' : ''), r.state === 'back' ? money(r.now) + ' a day' : lost >= 0.005 ? '\u2212' + money(lost) + ' a day' : '$0 a day'));
+    low.appendChild(el('span', 'what', r.orders.map(function (o) { return (o.side === 'bid' ? 'Bid ' : 'Ask ') + exact(o.qty) + ' at ' + pc(o.price); }).join(' · ')));
+    if (r.state !== 'back' && r.was >= 0.005) low.appendChild(el('span', 'pct', money(r.was) + ' \u2192 ' + (r.now >= 0.005 ? money(r.now) : '$0')));
+    c.appendChild(top); c.appendChild(low);
+    tag = r.state === 'stopped' ? ['bad', 'Earns nothing since ' + hm(r.since_ms)] : r.state === 'gone' ? ['warn', 'Gone at ' + hm(r.since_ms)] : r.state === 'back' ? ['ok', 'Earns again'] : ['warn', 'Earns less'];
+    c.appendChild(el('div', 'l3')).appendChild(el('span', 'tag ' + tag[0], tag[1]));
+    if (r.why) { w.textContent = r.why; c.appendChild(w); }
+    if (r.say) c.appendChild(el('p', 'say', r.say));
+    r.fix.forEach(function (f) {
+      var b = el('button', 'way go'); b.type = 'button'; b.disabled = !O.on;
+      b.appendChild(el('b', '', f.title)); b.appendChild(el('span', '', f.sub));
+      b.addEventListener('click', function (e) { e.stopPropagation(); start(r.s, function (box) { fixFacts(box, r); }, f, false, f['do'] === 'move' ? f.id : ''); });
+      c.appendChild(b);
+    });
+    if (r.own && r.own[r.own.best]) c.appendChild(wayButton(r.own, r.own.best, true));
+    if (r.shares) {
+      var g = el('button', 'cx', 'Open the Shares tab'); g.type = 'button';
+      g.addEventListener('click', function (e) { e.stopPropagation(); setTab('own'); });
+      c.appendChild(g);
+    }
+    if (r.cancel && O.on) c.appendChild(cancelButton({ id: r.cancel, s: r.s }));
+    c.addEventListener('click', function () { openBook(r.s, function (box) { fixFacts(box, r); }, { side: r.fix.length ? r.fix[0].side : r.side }); });
+    return c;
+  }
+  function fixFacts(box, r) {
+    var t = el('div', 'facts'), add = function (k, v) { t.appendChild(el('span', '', k)); t.appendChild(el('b', '', v)); }, d = S.fix || {};
+    r.orders.forEach(function (o) { add('Your ' + o.side, exact(o.qty) + ' at ' + pc(o.price)); });
+    if (d.best_ms) add('At ' + hm(d.best_ms), fine(r.was, 4) + ' a day');
+    add('Now', fine(r.now, 4) + ' a day');
+    if (r.pool != null) add('Reward for one side', money(r.pool) + ' a day');
+    if (r.have && r.have.bid != null) {
+      add('Shares that count, bids', shares(r.have.bid) + ' of ' + shares(r.target));
+      add('Shares that count, asks', shares(r.have.ask) + ' of ' + shares(r.target));
+    }
+    if (r.fix.length) { add('With the fix', 'about ' + money(r.gain) + ' a day more'); if (r.risk >= 0.01) add('Cost of fills', 'about ' + money(r.risk) + ' a day'); }
+    box.appendChild(t);
+  }
+  function drawFix(d) {
+    S.fix = d;
+    var box = $('fbox'), frag = document.createDocumentFragment(), down = d.best_day == null ? 0 : d.best_day - d.est_day, real = down >= 0.1;
+    if (d.loose != null) loose(d.loose);
+    $('fnow').hidden = $('ffoot').hidden = !d.ready;
+    $('fdelta').hidden = !d.ready || d.best_day == null;
+    if (!d.ready) {
+      $('flead').textContent = d.error || 'Waiting for the first read of your orders.';
+      box.replaceChildren();
+      return;
+    }
+    $('fnow').replaceChildren(document.createTextNode(money(d.est_day) + ' '), el('small', '', 'a day now'));
+    $('fdelta').textContent = real ? 'Down ' + money(down) + ' a day' : 'No drop now';
+    $('fdelta').className = 'delta ' + (real ? 'neg' : 'good');
+    $('flead').textContent = (d.best_day == null ? '' : 'Best 15 minutes of the past 6 hours: ' + money(d.best_day) + ' a day, at ' + hm(d.best_ms) + '. ')
+      + d.earning + ' of ' + d.orders + ' orders earn.' + (d.ok ? '' : ' The data is not fresh, so nothing is judged now.') + (d.error ? ' ' + d.error : '');
+    var can = d.rows.filter(function (r) { return r.state !== 'back' && (r.fix.length || r.own); }), again = d.rows.filter(function (r) { return r.state === 'back'; });
+    var not = d.rows.filter(function (r) { return can.indexOf(r) < 0 && r.state !== 'back'; }), sum = can.reduce(function (a, r) { return a + r.gain; }, 0);
+    function group(title, side, list) {
+      if (!list.length) return;
+      var h = el('h2', '', title), k = el('div', 'card');
+      if (side) h.appendChild(el('span', '', side));
+      list.forEach(function (r) { k.appendChild(fixRow(r)); });
+      frag.appendChild(h); frag.appendChild(k);
+    }
+    group('You can fix', sum >= 0.005 ? 'about ' + money(sum) + ' a day more' : '', can);
+    group('You cannot fix', '', not);
+    group('Earns again', '', again);
+    var rest = [];
+    if (d.yours) rest.push('You cancelled your order' + (d.yours === 1 ? '' : 's') + ' on ' + d.yours + (d.yours === 1 ? ' side: ' : ' sides: ') + '\u2212' + money(d.yours_day) + ' a day.');
+    if (d.rows.length && Math.abs(d.other_day) >= 0.05) rest.push('Small changes in your other orders: ' + (d.other_day > 0 ? '\u2212' : '+') + money(Math.abs(d.other_day)) + ' a day together.');
+    if (!d.rows.length && d.ok) rest.unshift(d.orders ? 'There is nothing to fix now.' : 'You have no open orders.');
+    if (rest.length) frag.appendChild(el('p', 'lead', rest.join(' ')));
+    var more = (d.loose || 0) - can.filter(function (r) { return r.own; }).length;       // those have their button above
+    if (more > 0) {
+      var b = el('button', 'cx', more + (more === 1 ? ' holding has' : ' holdings have') + ' no exit order. Open the Shares tab'); b.type = 'button';
+      b.addEventListener('click', function () { setTab('own'); });
+      frag.appendChild(b);
+    }
+    box.replaceChildren(frag);
+  }
+
   function setTab(name) {
     S.tab = name;
-    ['rest', 'live', 'mine', 'own'].forEach(function (k) {
+    ['fix', 'rest', 'live', 'mine', 'own'].forEach(function (k) {
       $('tab-' + k).hidden = k !== name;
       $('tabb-' + k).className = k === name ? 'on' : '';
       $('tabb-' + k).setAttribute('aria-selected', k === name ? 'true' : 'false');
     });
     if (!S.fails) $('sub').hidden = name !== 'live';
-    if (name === 'rest') getSpots(); else if (name === 'mine') getMine(); else if (name === 'own') getOwn(); else layout();
+    if (name === 'fix') getFix(); else if (name === 'rest') getSpots(); else if (name === 'mine') getMine(); else if (name === 'own') getOwn(); else layout();
   }
   function press(id, on) { $(id).className = on ? 'on' : ''; $(id).setAttribute('aria-pressed', on ? 'true' : 'false'); }
 
@@ -1087,6 +1205,7 @@
     if (first) drawGroups();
     if (S.dirty || (S.sort !== 'name' && Object.keys(d.markets).length && Date.now() - (S.laidOut || 0) > 3000)) layout();
     if (S.open && d.markets[S.open]) book();
+    if (S.tab === 'fix' && !S.fixBusy && Date.now() - S.fixAt > 5000) getFix();
     if (S.tab === 'rest' && !S.spotsBusy && Date.now() - S.spotsAt > 5000) getSpots();
     if (S.tab === 'mine' && !S.mineBusy && Date.now() - S.mineAt > 10000) getMine();
     if (S.tab === 'own' && !S.ownBusy && Date.now() - S.ownAt > 5000) getOwn();
@@ -1133,6 +1252,7 @@
     $('pause').className = S.paused ? 'on' : '';
     if (S.paused) $('state').textContent = 'Paused'; else plan(0);
   });
+  $('tabb-fix').addEventListener('click', function () { setTab('fix'); });
   $('tabb-rest').addEventListener('click', function () { setTab('rest'); });
   $('tabb-live').addEventListener('click', function () { setTab('live'); });
   $('tabb-mine').addEventListener('click', function () { setTab('mine'); });
@@ -1157,7 +1277,7 @@
     $('o' + k).addEventListener('click', function () { if (O.side === k) return; setSide(k); O.set = false; $('oprice').value = $('oqty').value = ''; joinBest(); tell($('osaid'), ''); });
   });
   ['oprice', 'oqty'].forEach(function (id) { $(id).addEventListener('input', function () { O.set = true; }); });
-  $('oback').addEventListener('click', function () { O.ticket = ''; if (O.now) closeBook(); else part('edit'); });
+  $('oback').addEventListener('click', function () { O.ticket = ''; if (O.now || O.move) closeBook(); else part('edit'); });
   $('oplace').addEventListener('click', place);
   $('osaid2').addEventListener('click', function () { tell($('osaid2'), ''); });
   $('sheet').addEventListener('click', function (e) { if (e.target === $('sheet')) closeBook(); });

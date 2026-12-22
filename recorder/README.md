@@ -19,8 +19,8 @@ the page").
 
 ## The live page
 
-`recorder/live.py` serves one page that shows what the recorder hears, as
-it hears it: the trades, the best bid and ask of every market, and one
+`recorder/live.py` serves one page. Its "Live" tab shows what the recorder
+hears, as it hears it: the trades, the best bid and ask of every market, and one
 market's order book on a tap. The page asks for new data once a second.
 
 - It is on when `RECORDER_HTTP_PORT` is set, or when `APP=recorder` (the
@@ -29,6 +29,49 @@ market's order book on a tap. The page asks for new data once a second.
   set the page is open to anyone who has the address.
 - The page is built from the same lines that go into the files, so the
   page and the record cannot disagree.
+
+### The "Recommended" tab
+
+Owner, 2026-12-22: "Can you have a recommended tab on the website, that
+the site opens to, with how to fix drops or if it's something that can't
+really be fixed an explanation". The site opens on it. `recorder/drops.py`
+does the sums and only reads; the buttons go through `recorder/orders.py`,
+one tap at a time. A page with no orders opens on "Where to rest".
+
+- NOW is what his orders earn on the book as it stands. BEFORE is the best
+  quarter of an hour of the last six hours, the widest place of the picture
+  on his Lock Screen. `mine.py` keeps the dollars of each side of each
+  market by the quarter (`sides`, seven hours) for this; a quarter from
+  before 2026-12-22 uses the dollars of each market by the hour.
+- A side has a row when it earned 5 cents a day more before and is now
+  under 80% of that, or when an order on it has earned nothing for a
+  minute. The number is smoothed over about five minutes, so a short gap
+  is no drop. All of it adds up: what the rows do not show is one line,
+  "Small changes in your other orders".
+- **The reason** is the rule of the program that stopped it: a side is
+  under the Target Size within the Max Spread (it can be the OTHER side: on
+  2026-12-22 at 9:30 AM his ask in Virginia stopped because the bids had
+  186 of the 200 shares), his price is behind the best one or too far from
+  the midpoint, other people rest more there, the pool is smaller, a part
+  filled, the order is gone.
+- **You can fix**: one button, the exact order on it. It fills the short
+  side (and a tenth of the target more, so that the next small change does
+  not stop it again), moves the order to the best price or one step in
+  front of it, adds the same shares again, rests a gone order again, or
+  rests the exit order for shares that he now has. It is offered only when
+  all his orders in that market then earn at least 5 cents a day more after
+  the cost of fills ("The expected value"), and when he has the money. For
+  an order that joins or steps in front, the reward is the lower of the
+  book now and the average of six hours.
+- **You cannot fix**: why no order helps, with the numbers, and what to do
+  with his order. Leave it, while it earns more than its fills cost. Wait,
+  where the market paid half of the last six hours or more. Else cancel it,
+  with the button: an order that earns nothing can still fill. An order
+  that sells his shares is never one to cancel.
+- **Earns again**: it came back in the last minutes. Where a side is only
+  just large enough and the market stopped in the last hour, a small order
+  that keeps it paid is offered.
+- While the feed is not fresh, nothing is judged.
 
 ### The "Where to rest" tab
 
@@ -80,7 +123,7 @@ the book stood still (`recorder/spots.py`; the same arithmetic as
 ### The expected value
 
 Owner, 2026-12-21: "Is there any way to make a model of the expected value
-of the props to bring the most positive ev to the top?" The first tab is
+of the props to bring the most positive ev to the top?" "Where to rest" is
 in this order when it opens, and so is the phone widget's "Not in" list.
 
     EV a day = reward a day (the lower of the average and the book now)
@@ -252,7 +295,7 @@ keeps the notices, `recorder/mine.py` finds them, the widget shows them:
 Owner, 2026-12-21: "Now make it so that I can place orders from the
 website". `recorder/orders.py`. A market opened on the page has a form
 above its order book (bid or ask, price, shares), filled with the best
-price and the order size of the first tab, and each order in "My orders"
+price and the order size of "Where to rest", and each order in "My orders"
 has a Cancel button.
 
 - **The page key is enough** (owner, 2026-12-21: "orders don't need a
@@ -266,8 +309,8 @@ has a Cancel button.
   key. Only that address waits, so a stranger cannot lock the owner out.
 - **Two taps.** "Review order" sends nothing: it reads the market, his
   orders, his position and his buying power, and shows the exact order,
-  what it does if it fills, its reward estimate (the same average as the
-  first tab) and what he should know (it is much better than the best
+  what it does if it fills, its reward estimate (the same average as
+  "Where to rest") and what he should know (it is much better than the best
   price, the price step moved it, it takes more than his buying power, he
   has the same order already, it earns nothing now and why). "Place
   order" reads all of it again and sends that order. If it would now do
@@ -279,8 +322,16 @@ has a Cancel button.
 - **It rests or is refused** (with one exception, "Sell now" on the Shares
   tab): post-only, good-till-cancelled, through
   `v3/orders.py` and its rails (confirmed by the order's id; never the
-  exchange's change-order call; at most 20,000 shares an order). To
-  change an order: cancel it, then place the new one.
+  exchange's change-order call; at most 20,000 shares an order).
+- **Move order** (the Recommended tab, 2026-12-22): the same shares at
+  another price. The new order goes first; when it rests, all of it, the
+  old one is cancelled. A new order that is refused, or cut to his money,
+  leaves the old one where it is, and with no clear answer the old one is
+  not cancelled and he is told. For an order that takes shares out it is
+  the other way round, so that shares are never offered two times: the old
+  one is cancelled first, the trade record is read, and only then the new
+  one goes. If the old one does not come off the list, or a part of it
+  filled, the new one is not sent.
 - Only the markets on the watch list, and never econ markets. Cancel
   works for each of his open orders.
 - A sale counts what his other asks already offer, so shares are not
