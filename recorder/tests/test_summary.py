@@ -64,7 +64,7 @@ class Building(unittest.TestCase):
         self.assertEqual(m["orders"][1]["why"], "the order is too far from the midpoint")
 
     def test_the_last_24_hours_go_with_the_earnings(self):
-        river = {"hour": 499391, "usd": [None, 0.4], "n": [None, 36.5]}
+        river = {"last": 1997564, "usd": [None, 0.4], "n": [None, 36.5]}
         got = summary.build(STATUS, self.rows(), MINE, {"m-oh", "m-tx"}, 1000, True, None, river)
         self.assertEqual(got["mine"]["river"], river)
         self.assertIsNone(summary.build(STATUS, self.rows(), None, set(), 1000, True, None, river)["mine"])

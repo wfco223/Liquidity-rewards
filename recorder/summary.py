@@ -15,8 +15,8 @@ of my orders fills that should be what is on the widget until I clear it
 out"), so it carries the notices of recorder/notices.py too: the market,
 side, price and size of an order that filled, stopped earning or is gone.
 And, for the picture on his Lock Screen (2026-12-22: "I like the river the
-best"), the dollars of each of the last 24 hours and how many orders earned
-(Mine.river).
+best"), the dollars an hour and how many orders earned, for each quarter of
+an hour of the last 24 hours (Mine.river).
 It never carries an order id, a key, a balance or a list of what he owns.
 RECORDER_WIDGET=0 turns it off.
 

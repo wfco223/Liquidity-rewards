@@ -292,51 +292,66 @@ class Tracking(unittest.TestCase):
         again.take_orders([self.order("a")], self.T0 + 40)             # the same order is not "placed" again
         self.assertEqual([e["kind"] for e in again.events], ["found"])
 
-    def test_the_last_24_hours_for_the_lock_screen(self):
-        m = tracker()
-        two = [self.order("a"), self.order("b", 0.652, 50)]
-        for i in range(0, 91):                                         # half an hour, every 20 s
-            m.take_orders(two, self.T0 + 20 * i)
+    def rested(self, m, orders, first, last):
+        """The orders on the list from one pass to another, a pass each 20 s."""
+        for i in range(first, last + 1):
+            m.take_orders(orders, self.T0 + 20 * i)
             m.sample(self.T0 + 20 * i)
-        rate = m.orders["a"]["est_day"] + m.orders["b"]["est_day"]
-        for i in range(91, 181):                                       # the next half: one of the two is left
-            m.take_orders([self.order("a")], self.T0 + 20 * i)
-            m.sample(self.T0 + 20 * i)
-        alone = m.orders["a"]["est_day"]
-        m.sample(self.T0 + 3 * 3600)                                   # then nothing is read for two hours
-        got = m.river(self.T0 + 3 * 3600 + 40)
-        self.assertEqual((got["hour"], len(got["usd"]), len(got["n"])), (int(self.T0 // 3600) + 3, 24, 24))
-        self.assertEqual([i for i, v in enumerate(got["usd"]) if v is not None], [20])     # three hours ago
-        self.assertEqual(got["n"][:20] + got["n"][21:], [None] * 23)
-        self.assertAlmostEqual(got["usd"][20], (rate + alone) / 2 / 24, places=2)
-        self.assertEqual(got["n"][20], 1.5)                            # two orders, then one
-        self.assertEqual(m.river(self.T0 + 30 * 3600)["usd"], [None] * 24)
 
-    def test_an_hour_with_no_order_that_earns_is_a_zero_and_not_unknown(self):
+    def test_the_quarters_of_an_hour_for_the_lock_screen(self):
         m = tracker()
-        for i in range(0, 10):
-            m.take_orders([], self.T0 + 20 * i)
-            m.sample(self.T0 + 20 * i)
+        self.rested(m, [self.order("a"), self.order("b", 0.652, 50)], 0, 45)            # 15 minutes: two orders
+        two = m.orders["a"]["est_day"] + m.orders["b"]["est_day"]
+        self.rested(m, [self.order("a")], 46, 90)                                       # the next 15: one is left
+        one = m.orders["a"]["est_day"]
+        m.sample(self.T0 + 2 * 3600)                                                    # then nothing is read for a while
+        got = m.river(self.T0 + 2 * 3600 + 40)
+        self.assertEqual((got["last"], len(got["usd"]), len(got["n"])), (int(self.T0 // 900) + 8, 96, 96))
+        known = [i for i, v in enumerate(got["usd"]) if v is not None]
+        self.assertEqual(known, [87, 88])                                               # two hours ago, half an hour of it
+        self.assertEqual([i for i, v in enumerate(got["n"]) if v is not None], known)
+        self.assertAlmostEqual(got["usd"][87], two / 24, places=3)
+        self.assertAlmostEqual(got["usd"][88], one / 24, places=2)
+        self.assertEqual((got["n"][87], got["n"][88]), (2.0, 1.0))
+        self.assertEqual(m.river(self.T0 + 30 * 3600)["usd"], [None] * 96)
+
+    def test_the_quarters_add_up_to_the_hours(self):
+        m = tracker()
+        self.rested(m, [self.order("a"), self.order("b", 0.652, 50)], 0, 200)
+        self.assertAlmostEqual(sum(q[0] for q in m.quarters.values()), sum(m.hours.values()))
+        self.assertAlmostEqual(sum(q[1] for q in m.quarters.values()), sum(m.covered.values()))
+
+    def test_a_quarter_with_no_order_that_earns_is_a_zero_and_not_unknown(self):
+        m = tracker()
+        self.rested(m, [], 0, 9)
         got = m.river(self.T0 + 200)
         self.assertEqual((got["usd"][-1], got["n"][-1], got["usd"][-2]), (0.0, 0.0, None))
 
-    def test_the_orders_that_earned_come_through_a_restart(self):
+    def test_the_quarters_come_through_a_restart(self):
         tmp = tempfile.mkdtemp()
         m = tracker(tmp)
-        for i in range(0, 31):
-            m.take_orders([self.order("a"), self.order("b", 0.652, 50)], self.T0 + 20 * i)
-            m.sample(self.T0 + 20 * i)
-        m.save(self.T0 + 600)
-        self.assertEqual(tracker(tmp).river(self.T0 + 600), m.river(self.T0 + 600))
-        # a copy from before this was counted: its markets that earned stand for its orders
-        old = {k: v for k, v in json.loads(json.dumps(m.state())).items() if k != "paying"}
-        again = tracker()
-        self.assertTrue(again.take_state(old))
-        got = again.river(self.T0 + 600)
-        self.assertEqual((got["n"][-1], got["usd"]), (1.0, m.river(self.T0 + 600)["usd"]))
-        self.assertFalse(tracker().take_state({**old, "paying": {"x": "y"}}))
-        m.save(self.T0 + 40 * 86400)
-        self.assertEqual(m.paying, {})
+        self.rested(m, [self.order("a"), self.order("b", 0.652, 50)], 0, 60)
+        m.save(self.T0 + 1200)
+        self.assertEqual(tracker(tmp).river(self.T0 + 1200), m.river(self.T0 + 1200))
+        self.assertFalse(tracker().take_state({**json.loads(json.dumps(m.state())), "quarters": {"0": ["x"]}}))
+        m.save(self.T0 + 3 * 86400)
+        self.assertEqual(m.quarters, {})
+        self.assertTrue(m.hours)                                                        # the hours are kept for longer
+
+    def test_the_hours_of_an_older_copy_are_laid_over_their_quarters(self):
+        t = int(self.T0)
+        old = {"hours": {f"{SLUG}|{t}": 0.05, f"m-x|{t}": 0.05, f"{SLUG}|{t + 3600}": 0.4, f"{SLUG}|{t + 7200}": 0.3},
+               "covered": {str(t): 1000.0, str(t + 3600): 3600.0, str(t + 7200): 2000.0},
+               "paying": {str(t + 3600): 36000.0, str(t + 7200): 24000.0}}
+        m = tracker()
+        self.assertTrue(m.take_state(old))
+        got = m.river(self.T0 + 7200 + 2000)
+        self.assertEqual(got["last"], t // 900 + 10)
+        self.assertEqual([None if v is None else round(v, 2) for v in got["usd"][-11:]],
+                         [None, None, 0.36, 0.36, 0.4, 0.4, 0.4, 0.4, 0.54, 0.54, 0.54])
+        # with no count of the orders: the markets that earned in that hour
+        self.assertEqual(got["n"][-11:], [None, None, 2.0, 2.0, 10.0, 10.0, 10.0, 10.0, 12.0, 12.0, 12.0])
+        self.assertAlmostEqual(sum(q[0] for q in m.quarters.values()), 0.8)
 
     def test_the_prediction_is_made_once_from_the_time_before_the_order(self):
         m = tracker()
