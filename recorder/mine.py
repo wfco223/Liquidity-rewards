@@ -692,7 +692,7 @@ class Mine:
                 self._predict(rec, g["est_day"], tick, term)
             if rec.get("holds") and g["far"] and g["held"]:
                 size = f"its {count(term['target'])} shares"
-                rec.update(pays=True, why=f"the {rec['side']} side has {size} without it now" if g["spare"]
+                rec.update(pays=True, why=f"the {rec['side']} side has {size} without it now, but other people can leave" if g["spare"]
                            else f"it keeps the {rec['side']} side at {size}")
 
     def _predict(self, rec: dict, est_now: float, tick: float, term: dict) -> None:
