@@ -1,8 +1,8 @@
 {
- "written": "2026-12-22T22:45:01Z",
+ "written": "2026-12-22T23:00:01Z",
  "boot": "6b2aeefb",
  "started": "2026-12-22T21:43:23Z",
- "uptime_hours": 1.03,
+ "uptime_hours": 1.28,
  "read_only": true,
  "markets": {
   "listed": 162,
@@ -17,9 +17,9 @@
   "0": {
    "state": "live",
    "markets": 162,
-   "connects": 1,
-   "last_close": "",
-   "since": "2026-12-22T21:43:24Z"
+   "connects": 2,
+   "last_close": "ConnectionClosedOK: received 1001 (going away) max connection age; then sent 1001 (going away) max connection age",
+   "since": "2026-12-22T22:47:41Z"
   },
   "1": {
    "state": "idle",
@@ -29,81 +29,45 @@
   }
  },
  "counts": {
-  "frames": 40548,
-  "books_same": 1025,
-  "books_full": 162,
-  "books_changed": 39223,
-  "trades": 138,
+  "frames": 50469,
+  "books_same": 1257,
+  "books_full": 324,
+  "books_changed": 48729,
+  "trades": 159,
   "unknown": 0,
   "refused": 0,
   "bad": 0
  },
- "lines": 40577,
- "files_cut": 5,
- "last_frame_age_s": 0.1,
+ "lines": 50489,
+ "files_cut": 6,
+ "last_frame_age_s": 0.0,
  "lag_ms": {
   "samples": 5000,
-  "p50": 116.6,
-  "p95": 166.5
+  "p50": 115.4,
+  "p95": 167.6
  },
  "trade_check": {
-  "markets_with_trades": 155,
-  "agree": 0,
-  "differ": 155,
+  "markets_with_trades": 8,
+  "agree": 5,
+  "differ": 3,
   "differ_sample": {
-   "enwc-uspres-nom-dem-2028-aleocc": [
+   "pvwc-usp-mn-2028-11-07-rep": [
     "0",
-    "156821.00"
+    "5531.0"
    ],
-   "enwc-uspres-nom-dem-2028-andbes": [
+   "pvwc-usp-nv-2028-11-07-rep": [
+    "20.00",
+    "38.22"
+   ],
+   "pvwc-usp-vt-2028-11-07-rep": [
     "0",
-    "363401.00"
-   ],
-   "enwc-uspres-nom-dem-2028-dwajoh": [
-    "0",
-    "16501.00"
-   ],
-   "enwc-uspres-nom-dem-2028-gavnew": [
-    "788.05",
-    "426523.05"
-   ],
-   "enwc-uspres-nom-dem-2028-jamtal": [
-    "0",
-    "280546.00"
-   ],
-   "enwc-uspres-nom-dem-2028-jbpri": [
-    "0",
-    "211395.00"
-   ],
-   "enwc-uspres-nom-dem-2028-jonoss": [
-    "20.65",
-    "499502.65"
-   ],
-   "enwc-uspres-nom-dem-2028-jonste": [
-    "0",
-    "42838.00"
-   ],
-   "enwc-uspres-nom-dem-2028-jossha": [
-    "1164.21",
-    "91028.21"
-   ],
-   "enwc-uspres-nom-dem-2028-kamhar": [
-    "0",
-    "212892.00"
-   ],
-   "enwc-uspres-nom-dem-2028-markel": [
-    "1183.13",
-    "121834.13"
-   ],
-   "enwc-uspres-nom-dem-2028-micoba": [
-    "0",
-    "42791.00"
+    "3652.00"
    ]
   }
  },
  "rest_check": {
-  "reads": 243,
-  "same_version_equal": 228,
+  "reads": 302,
+  "same_version_equal": 287,
   "same_version_differ": 0,
   "errors": 0,
   "http_429": 0,
@@ -111,14 +75,14 @@
  },
  "files": {
   "store": "wfco223/Liquidity-rewards branch recorder-data",
-  "files_uploaded": 6,
-  "bytes_uploaded": 1211280,
+  "files_uploaded": 7,
+  "bytes_uploaded": 1521245,
   "files_waiting": 0,
   "bytes_waiting": 0,
   "files_lost": 0,
   "lost_sample": [],
-  "last_file": "rec/2026-12-22/20261222T223000Z-6b2aeefb-00004.jsonl.gz",
-  "last_file_ms": 1797979501459,
+  "last_file": "rec/2026-12-22/20261222T224500Z-6b2aeefb-00005.jsonl.gz",
+  "last_file_ms": 1797980401600,
   "last_error": ""
  },
  "reward_list": {
