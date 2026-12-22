@@ -492,18 +492,51 @@ class Past:
             got = snap
         return got if got is not None and got[1] not in (None, UNKNOWN) else None
 
-    def paid_part(self, slug: str, target: float, end: float, window_s: float) -> tuple[float, float] | None:
-        """In which part of the `window_s` before `end` both sides held the
-        Target Size, so that the market paid, and the minutes known of it."""
-        snaps, paid, known = list(self.snaps.get(slug, ())), 0.0, 0.0
+    def _readings(self, slug: str, target: float, end: float, window_s: float):
+        """The readings of the `window_s` before `end`: each one, the
+        seconds it stood for, and if both sides held the Target Size, so
+        that the market paid."""
+        snaps = list(self.snaps.get(slug, ()))
         for i, snap in enumerate(snaps):
             lo, hi = max(snap[0], end - window_s), min(snaps[i + 1][0] if i + 1 < len(snaps) else max(self.at, snap[0]), end)
-            if hi <= lo or snap[1] == UNKNOWN:
+            if hi > lo and snap[1] != UNKNOWN:
+                yield snap, hi - lo, snap[1] is not None and all(sum(q for _p, q in side) >= target - EPS for side in snap[2:4])
+
+    def paid_part(self, slug: str, target: float, end: float, window_s: float) -> tuple[float, float, int] | None:
+        """In which part of the `window_s` before `end` the market paid,
+        the minutes known of it, and how many times it began to pay."""
+        paid = known = 0.0
+        starts, was = 0, True
+        for _snap, s, pays in self._readings(slug, target, end, window_s):
+            known, paid = known + s, paid + s * pays
+            starts, was = starts + (pays and not was), pays
+        return (paid / known, known / 60.0, starts) if known >= PAST_EVERY_S else None
+
+    def while_paid(self, slug: str, o: dict, tick: float, term: dict, end: float, window_s: float) -> float | None:
+        """What this order of his earned a day in the readings of the
+        `window_s` before `end` in which the market paid; None with less
+        than three minutes of them. It rested there itself, so nothing is
+        added to the book."""
+        usd = paid = 0.0
+        since, df = (o.get("first_ms") or 0) / 1000.0, term["df"]
+        for snap, s, pays in self._readings(slug, term["target"], end, window_s):
+            if not pays or snap[0] < since:
                 continue
-            known += hi - lo
-            if snap[1] is not None and all(sum(q for _p, q in side) >= target - EPS for side in snap[2:4]):
-                paid += hi - lo
-        return (paid / known, known / 60.0) if known >= PAST_EVERY_S else None
+            levels = snap[2 if o["side"] == "bid" else 3]
+            score = [q * df ** round(abs(levels[0][0] - p) / tick) for p, q in levels]
+            mine = sum(w * min(o["qty"] / q, 1.0) for w, (p, q) in zip(score, levels) if abs(p - o["price"]) < tick / 2)
+            paid += s
+            usd += s * mine / sum(score) * (term.get("side_pool") or 0.0)
+        return usd / paid if paid >= 3 * PAST_EVERY_S - EPS else None
+
+    def last_short(self, slug: str, target: float, end: float, window_s: float) -> dict:
+        """What each side held at the last reading of the window in which
+        the market did not pay: {"bid": shares, "ask": shares}."""
+        out = {}
+        for snap, _s, pays in self._readings(slug, target, end, window_s):
+            if not pays and snap[1] is not None:
+                out = {k: sum(q for _p, q in side) for k, side in zip(("bid", "ask"), snap[2:4])}
+        return out
 
 
 class History:

@@ -28,7 +28,7 @@ def his(side="ask", price=.839, qty=310.56, oid="a", intent=None, idle=600, **mo
             "idle_ms": int((NOW - idle) * 1000) if idle else 0, "first_ms": 0, **more}
 
 
-def market(bids=BIDS, asks=ASKS, orders=(), term=VA, tick=.001, rate=.2, cost=.003, avg=None):
+def market(bids=BIDS, asks=ASKS, orders=(), term=VA, tick=.001, rate=.2, cost=.003, avg=None, paid=None, low=None):
     """One market with his orders in it, as the server hands it over: `rate`
     fills a day, `cost` dollars a share that fills."""
     orders = [dict(o) for o in orders]
@@ -42,7 +42,7 @@ def market(bids=BIDS, asks=ASKS, orders=(), term=VA, tick=.001, rate=.2, cost=.0
         for o in orders:
             o.update(est_day=0.0, pays=False, why="no reward program on this market", lately=0.0)
     return {"net": 0.0, "bids": bids, "asks": asks, "tick": tick, "term": term, "his": orders, "fills_day": lambda s, p: rate,
-            "average": lambda s, p, q: avg, "fill_cost": lambda s, p, q: cost * q}
+            "average": lambda s, p, q: avg, "fill_cost": lambda s, p, q: cost * q, "while_paid": lambda o: paid, "last_short": lambda: low or {}}
 
 
 def row(m, side="ask", was=1.2, **kw):
@@ -82,6 +82,35 @@ class Stopped(unittest.TestCase):
         v = drops.now_of(m)
         for side in ("bid", "ask"):                      # on both sides: half a cent inside the 5.5 cents of the limit
             self.assertAlmostEqual(abs(drops.far_price(m, v, side) - v["mid"]), .05, delta=.001)
+
+    def test_a_side_that_starts_and_stops(self):
+        """Illinois, Democrat, on 2026-12-22: each six minutes somebody's 105.77 shares fill the bid side for half a minute, and
+        with them come 161 more at 93.6 cents. So his order earned 41 cents a day while it was paid, and not 59."""
+        il = {**VA, "target": 500.0, "df": .5, "side_pool": 2.5}
+        bids, asks = {"0.937": "160.69", "0.936": "133.54", "0.927": "100", "0.442": "19"}, {"0.938": "2078.18", "0.94": "99"}
+        hour = lambda: (.1, 60.0, 9)
+        r = row(market(bids, asks, [his("bid", .937, 53.36)], il, cost=.028, paid=.405), "bid", was=1.2, hour=hour)
+        f, = r["fix"]
+        self.assertEqual((f["title"], f["sub"]), ("Rest a bid: 156 at 88.8¢", "$138.53 · about $0.41 a day more · almost never fills"))
+        self.assertEqual(r["say"], "This market starts and stops: it paid 10% of the last hour.")
+        self.assertEqual(f["also"], "By the order book now, your orders here earn about $0.59 a day more in total with it. It was about $0.41 while "
+                                    "this market paid before, because other people's orders come back too.")
+        # and in the half minute in which it is paid: the same order, for what the side holds when they are gone
+        full = {"0.937": "181.69", "0.936": "294.68", "0.927": "100", "0.888": "105.77"}
+        o = his("bid", .937, 53.36, idle=None, lately=.05)
+        m = market(full, asks, [o], il, cost=.028, paid=.405, low={"bid": 394.23, "ask": 501.0})
+        r = row(m, "bid", was=1.2, hour=hour)
+        self.assertEqual((r["state"], r["why"]), ("back", "This market starts and stops: it paid 10% of the last hour. When it stops, the bid side has "
+                                                          "394.23 shares, and it must have 500."))
+        g, = r["fix"]                                    # the asks held enough: 501 is only as far as they were counted
+        self.assertEqual((g["side"], g["price"], g["qty"]), (f["side"], f["price"], f["qty"]))
+        self.assertAlmostEqual(r["gain"], .9 * m["his"][0]["est_day"], places=3)
+        # one stop in the hour is no such market: then it earns less because other people came in
+        self.assertEqual(row(market(full, asks, [o], il), "bid", was=1.2, hour=lambda: (.6, 60.0, 1))["state"], "less")
+        # and it stays on the tab in the first minute of each stop
+        just = [his("bid", .937, 53.36, idle=5)]
+        self.assertEqual(row(market(bids, asks, just, il), "bid", was=1.2, hour=hour)["fix"][0]["qty"], 156.0)
+        self.assertIsNone(row(market(bids, asks, just, il), "bid", was=1.2, hour=lambda: (.98, 60.0, 0)))
 
     def test_the_far_price_at_the_edges(self):
         for bids, asks, tick, spread, want in (({"0.03": "9"}, {"0.04": "9"}, .01, .045, (.01, .07)), ({"0.97": "9"}, {"0.98": "9"}, .01, .045, (.94, .99)),
@@ -263,11 +292,11 @@ class Less(unittest.TestCase):
 
     def test_it_earns_again(self):
         m = self.m(lately=.1)
-        r = row(m, was=.4, hour=lambda: (1.0, 60.0))
+        r = row(m, was=.4, hour=lambda: (1.0, 60.0, 0))
         self.assertEqual((r["state"], r["why"], r["fix"], r["say"]), ("back", "", [], ""))
         thin = market({"0.30": "205"}, self.ASKS, [his("ask", .31, 80, idle=None, lately=.1)], tick=.01)
-        r = row(thin, was=.4, hour=lambda: (.62, 60.0))
-        self.assertIn("this market paid only 62% of the last 60 minutes: the bid side has 205 shares and must have 200", r["why"])
+        r = row(thin, was=.4, hour=lambda: (.62, 60.0, 1))
+        self.assertIn("this market paid only 62% of the last hour: the bid side has 205 shares and must have 200", r["why"])
         self.assertEqual([(f["side"], f["qty"]) for f in r["fix"]], [("bid", 15.0)])
         self.assertRegex(r["fix"][0]["also"], r"with it\. It also keeps this market paid: the stops cost you about \$0\.1\d a day\.$")
 
@@ -406,9 +435,10 @@ class Kept(unittest.TestCase):
             past.sample(self.lv, self.tm, NOW + 60 * i)
             if i == 5:
                 self.lv.apply([{"t": "d", "s": OH, "r": 1, "b": [["0.838", "150"]], "a": []}])
-        part, minutes = past.paid_part(OH, 200.0, NOW + 540, 3600)
+        part, minutes, starts = past.paid_part(OH, 200.0, NOW + 540, 3600)
         self.assertAlmostEqual(part, 6 / 9, places=6)
         self.assertAlmostEqual(minutes, 9.0)
+        self.assertEqual(starts, 0)
         self.assertEqual(past.then(OH, NOW + 100)[2], ((.838, 300.0),))
         self.assertEqual(past.then(OH, NOW + 500)[2], ((.838, 150.0),))
         self.assertIsNone(past.then(OH, NOW - 1))
@@ -416,6 +446,25 @@ class Kept(unittest.TestCase):
         self.assertIsNone(past.paid_part("no-such-market", 200.0, NOW, 3600))
         past.unknown_from(NOW + 560)
         self.assertIsNone(past.then(OH, NOW + 600))
+
+    def test_what_an_order_earned_while_the_market_paid(self):
+        """The bids fill up for two minutes of each six, and other people come in then."""
+        past, o = spots.Past(), {"side": "ask", "price": .839, "qty": 100.0, "first_ms": int((NOW - 1) * 1000)}
+        for i in range(30):
+            pays = i % 6 < 2
+            self.lv.apply([{"t": "f", "s": OH, "r": 1, "b": [["0.838", "300" if pays else "150"]],
+                            "a": [["0.839", "400" if pays else "200"], ["0.90", "900"]], "st": {}}])
+            past.sample(self.lv, self.tm, NOW + 60 * i)
+        end, term = NOW + 60 * 29, self.tm.by_slug[OH]
+        got = past.while_paid(OH, o, .001, term, end, 3600)
+        self.assertAlmostEqual(got, 1.25 * 100 / 400, places=6)              # his 100 are in the 400 already: nothing is added
+        self.assertIsNone(past.while_paid(OH, {**o, "first_ms": int(end * 1000) - 200_000}, .001, term, end, 3600))     # it was not there long enough
+        self.assertEqual(past.while_paid(OH, {**o, "price": .85}, .001, term, end, 3600), 0.0)
+        part, _m, starts = past.paid_part(OH, 200.0, end, 3600)
+        self.assertEqual((round(part, 2), starts), (round(10 / 29, 2), 4))
+        self.assertEqual(past.last_short(OH, 200.0, end, 3600), {"bid": 150.0, "ask": 200.0})
+        self.assertEqual(past.last_short(OH, 100.0, end, 3600), {})          # it paid all the time for a smaller target
+        self.assertEqual(past.last_short("no-such-market", 200.0, end, 3600), {})
 
 
 class Running(Whole):

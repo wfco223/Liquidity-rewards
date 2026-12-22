@@ -840,6 +840,24 @@ class Runner:
                 "his": [o for o in m.by_market.get(slug, ()) if not leaving(o, now)],
                 "fills_day": fills_day, "average": average}
 
+    def _drops_market(self, slug: str, now: float) -> dict:
+        """One market as recorder/drops.py asks for it: what a fill costs,
+        what an order of his earned while the market paid (in the last
+        hour, or in the six hours when it paid too little in that), and
+        what the sides held when it did not pay."""
+        mk = self._market_now(slug, now)
+        term, tick = mk["term"], mk["tick"]
+
+        def while_paid(o: dict) -> float | None:
+            for _name, window_s in WINDOWS:
+                got = self.past.while_paid(slug, o, tick, term, now, window_s)
+                if got is not None:
+                    return got
+            return None
+        return {**mk, "while_paid": while_paid,
+                "last_short": lambda: self.past.last_short(slug, term["target"], now, WINDOWS[0][1]),
+                "fill_cost": lambda side, price, qty: 0.0 if self.value is None else self.value.fill_cost(side, price, qty, tick)}
+
     def drops_view(self) -> dict:
         """What /live/drops.json answers, worked out at most once in three
         seconds: what his orders earn less than in the best quarter of an
@@ -863,9 +881,7 @@ class Runner:
                 slug, side = key.rsplit("|", 1)
                 if slug not in self.live.books.bids:
                     continue
-                mk, (rate, pool) = self._market_now(slug, now), was.get(key, (0.0, None))
-                mk["fill_cost"] = lambda side, price, qty, tick=mk["tick"]: (
-                    0.0 if self.value is None else self.value.fill_cost(side, price, qty, tick))
+                mk, (rate, pool) = self._drops_market(slug, now), was.get(key, (0.0, None))
                 left = None if any(o["side"] == side and not o.get("holds") for o in mk["his"]) else m.left_after(slug, side, start * 1000)
                 if left is not None and rate >= drops.MIN_DAY and not own:
                     own = {r["s"]: r for r in self.shares_view()["rows"]} or {"": None}
