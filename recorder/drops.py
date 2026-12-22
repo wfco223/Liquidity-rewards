@@ -26,13 +26,14 @@ reward program says why, and the sums of the other tabs say what helps:
     exit    his order filled, and no order takes the shares out yet: the
             best way out of the Shares tab.
 
-One is proposed when all his orders in the market then earn more than now
-by BETTER_DAY or more, after what the fills of the new order cost
-(recorder/value.py). Else the row says why nothing helps, and what to do
-with the order: leave it while it earns more than its fills cost; wait
-where nobody is paid now, but the market paid half of the last six hours
-or more; else cancel it, because an order that earns nothing can still
-fill.
+One is proposed when all his orders in the market then earn more than now,
+after what the fills of the new order cost (recorder/value.py): BETTER_DAY
+or more for an order that almost never fills, WORTH_DAY or more for one
+that can, and then its fills must cost less than HALF of what it brings.
+Else the row says why nothing helps, and what to do with the order: leave
+it while it earns more than its fills cost; wait where nobody is paid now,
+but the market paid half of the last six hours or more; else cancel it,
+because an order that earns nothing can still fill.
 
 THE LEAST RISK (owner, the same day: "wouldn't it be smarter to put the
 extra shares far away from the midpoint so they are less likely to get
@@ -41,9 +42,10 @@ least amount of risk"). The risk of an order is what its fills cost, and
 that depends on its place in the line (value.PLACE):
 
     fill    the shares only have to COUNT, so they rest near the limit of
-            the Max Spread, SAFE inside it. There they earn nothing and
-            almost never fill; at the best price they would earn too, and
-            be the first to go. In the recorded books an order SAFE inside
+            the Max Spread, SAFE inside it, and never at the best price.
+            There they earn nothing and almost never fill; at the best
+            price they would earn too, and be the first to go. In the
+            recorded books an order SAFE inside
             the limit still counted 97.8% of the next 24 hours, one at the
             limit 95.1%, and nearer to the best price was hardly better;
     move, more, again
@@ -62,6 +64,8 @@ from .value import place
 from .words import cents, count, usd
 
 MIN_DAY = 0.05                # a side that earns this much less has a row, in dollars a day
+WORTH_DAY = 0.10              # what a fix that can fill must bring after its fills. On the morning of 2026-12-22 the tab
+                              # wanted 9 shares more for 6 cents a day, and 73 for 36 cents with 29 cents of fills
 FULL = 0.8                    # at this part of what it earned before, it earns again
 IDLE_S = 60.0                 # an order that earns nothing for this long has stopped
 SPARE = 0.1
@@ -71,7 +75,7 @@ RARE = 0.05                   # an order that fills less often than this part of
 STEPS = 12                    # how far behind the best price a place is looked for, in price steps
 SIZES = 20                    # more shares are tried in this many parts of the order that he has
 COMES_BACK = 0.5
-STARTS = 3                    # a market that began to pay this many times in the last hour "starts and stops"
+STARTS = 2                    # a market that began to pay this many times in the last hour "starts and stops"
 CLOSING = ("SELL_LONG", "SELL_SHORT")      # an order that takes shares out: its fill is no cost, and it is not cancelled
 OTHER = {"bid": "ask", "ask": "bid"}
 AN = {"bid": "a bid", "ask": "an ask"}
@@ -159,24 +163,21 @@ def far_price(m: dict, v: dict, side: str) -> float:
     return round(max(min(math.floor((v["mid"] + edge) / tick + EPS), round(1.0 / tick) - 1) * tick, v["best"][side]), 4)
 
 
-def fill_up(m: dict, v: dict, sides, far: bool = True) -> dict | None:
+def fill_up(m: dict, v: dict, sides) -> dict | None:
     """An order on each of these sides that brings it to the Target Size
-    and SPARE of it more, near the limit (`far`) or at the best price. An
-    order of his that was put there for this, and that the midpoint has
-    left outside the limit, moves instead. None where the best price itself
-    is outside the limit."""
+    and SPARE of it more, near the limit. An order of his that was put
+    there for this, and that the midpoint has left outside the limit, moves
+    instead. None where the best price itself is outside the limit."""
     limit, add, off = m["term"].get("max_spread") or 0.0, [], []
     for side in sides:
-        price = v["best"][side]
-        if limit and abs(price - v["mid"]) > limit + EPS:
+        if limit and abs(v["best"][side] - v["mid"]) > limit + EPS:
             return None
-        price = far_price(m, v, side) if far else price
         lost = [o for o in m["his"] if o["side"] == side and o.get("holds") and limit and abs(o["price"] - v["mid"]) > limit + EPS
                 and o["qty"] >= v["short"].get(side, 0.0) - EPS]
         old = min(lost, key=lambda o: o["qty"], default=None)
         if old:
             off.append(old)
-        add.append({"side": side, "price": price, "old": old,
+        add.append({"side": side, "price": far_price(m, v, side), "old": old,
                     "qty": old["qty"] if old else float(math.ceil((1.0 + SPARE) * m["term"]["target"] - v["have"][side] - EPS))})
     return offer(m, add, tuple(off))
 
@@ -204,12 +205,14 @@ def places(m: dict, side: str, qty: float, old: dict | None = None) -> list[dict
 
 def more_there(m: dict, o: dict, lost: float) -> dict:
     """More shares at the price of his order: the fewest that bring back
-    `lost` dollars a day, and the same shares again at the most."""
+    `lost` dollars a day, and the same shares again at the most. Never more
+    than that to make the fix worth a tap: that would be risk for its own
+    sake."""
     got = {}
     for i in range(1, SIZES + 1):
         qty = min(float(math.ceil(o["qty"] * i / SIZES - EPS)), max(o["qty"], 1.0))
         got = offer(m, [{"side": o["side"], "price": o["price"], "qty": qty}])
-        if got["gain"] >= lost and helps(got):
+        if got["gain"] >= lost:
             break
     return got
 
@@ -227,10 +230,12 @@ def least(ways: list[dict], lost: float, free_usd: float | None) -> dict | None:
 
 
 def helps(got: dict | None, free_usd: float | None = None) -> bool:
-    """Is it worth a tap? More a day, also after its fills, and he has the
-    money."""
-    return (got is not None and got["gain"] - max(got["risk"], 0.0) >= BETTER_DAY
-            and (free_usd is None or got["money"] <= free_usd + 0.005))
+    """Is it worth a tap, and has he the money? One that can fill must
+    bring more: the way with the least risk of all is no new order."""
+    if got is None or free_usd is not None and got["money"] > free_usd + 0.005:
+        return False
+    cost = max(got["risk"], 0.0)
+    return got["gain"] - cost >= BETTER_DAY if got["rare"] else got["gain"] - cost >= WORTH_DAY and cost <= HALF * got["gain"]
 
 
 def percent(x: float) -> str:
@@ -337,11 +342,9 @@ def stopped(m: dict, o: dict, lost: float, part: tuple | None, hour: tuple | Non
     limit = term.get("max_spread") or 0.0
     far = limit > 0 and abs(o["price"] - v["mid"]) > limit + EPS
     if v["short"] and not far:
-        why, sides = short_words(m, v), sorted(v["short"], reverse=True)
-        got, near = fill_up(m, v, sides), fill_up(m, v, sides, far=False)
-        for one in (got, near):                       # the one near the limit first: it almost never fills
-            if helps(one, free_usd):
-                return {"why": why, "say": starts_words(hour).strip(), "fix": fill_steps(one), "gain": one["gain"], "risk": one["risk"]}
+        why, got = short_words(m, v), fill_up(m, v, sorted(v["short"], reverse=True))
+        if helps(got, free_usd):
+            return {"why": why, "say": starts_words(hour).strip(), "fix": fill_steps(got), "gain": got["gain"], "risk": got["risk"]}
         if got is None:
             say = apart_words(v)
         else:
@@ -455,16 +458,17 @@ def back(m: dict, o: dict, now: float, hour: tuple | None, free_usd: float | Non
            f"It earns now, but this market paid only {percent(hour[0])} of the last {span_words(hour[1])}: the {side} side has {count(v['have'][side])} shares and must have "
            f"{count(target)}, so a small change stops it.")
     lost = (1.0 - hour[0]) * now                      # while the market does not pay
-    for got in (fill_up(m, v, thin), fill_up(m, v, thin, far=False)):
-        if got is None:
-            break
+    got = fill_up(m, v, thin)
+    if got is not None:
         got["gain"] += lost
         if helps(got, free_usd):
             steps = fill_steps(got)
             for step in steps:
                 step["also"] += f" It also keeps this market paid: the stops cost you about {usd(lost)} a day."
             return {"why": why, "fix": steps, "gain": got["gain"], "risk": got["risk"]}
-    return {"why": why, "say": "A larger order there would cost more than it brings."}
+    say = "" if got is None else (f"{' and '.join(count(a['qty']) + ' more shares in ' + a['side'] + 's' for a in got['add'])} would keep it paid, for "
+                                  f"{usd(got['money'])}. That brings only about {usd(max(got['gain'], 0.0))} a day.")
+    return {"why": why, "say": say}
 
 
 def gone(m: dict, side: str, was: float, left: dict, own: dict | None, free_usd: float | None) -> dict:
@@ -481,12 +485,17 @@ def gone(m: dict, side: str, was: float, left: dict, own: dict | None, free_usd:
         return {**out, "say": f"Your exit order rests: {o['side']} {count(o['qty'])} at {cents(o['price'])}{there}. There is nothing more to do now."}
     if left["how"] == "filled" and left.get("intent") in CLOSING:
         return {**out, "say": "It took your shares out, so there is nothing to fix."}
-    got = None if m["term"] is None else least(places(m, side, left["qty"]), FULL * was, free_usd)
+    ways = [] if m["term"] is None else places(m, side, left["qty"])
+    got = least(ways, FULL * was, free_usd)
     if got:
         o = got["add"][0]
         return {**out, "fix": [place_step(o, got, f"Rest it again: {side} {count(o['qty'])} at {cents(o['price'])}")],
                 "gain": got["gain"], "risk": got["risk"]}
-    return {**out, "say": "The same order would not earn more than its fills cost now."}
+    got = max(ways, key=lambda w: w["gain"], default=None)
+    if got is None or got["gain"] < 0.005:
+        return {**out, "say": "The same order would earn nothing now."}
+    return {**out, "say": f"At {cents(got['add'][0]['price'])} the same order would earn about {usd(got['gain'])} a day now, "
+                          f"and its fills would cost about {usd(max(got['risk'], 0.0))} a day."}
 
 
 def row(m: dict, side: str, was: float, now_s: float, pool_then: float | None = None, then: tuple | None = None,
@@ -533,7 +542,10 @@ def row(m: dict, side: str, was: float, now_s: float, pool_then: float | None = 
     part = hour()
     if was - now >= MIN_DAY and now < FULL * was and not flickers(part):
         return {**out, "state": "less", "order": o["id"], **lower(m, o, was, now, pool_then, then, filled, free_usd)}
-    return {**out, "state": "back", "starts": flickers(part), "order": o["id"], **back(m, o, now, part, free_usd)}
+    got = back(m, o, now, part, free_usd)
+    if not got["why"] and lately >= HALF * was:
+        return None                                   # it only earned less for a short time: nothing to tell
+    return {**out, "state": "back", "starts": flickers(part), "order": o["id"], **got}
 
 
 def together(rows: list[dict]) -> list[dict]:

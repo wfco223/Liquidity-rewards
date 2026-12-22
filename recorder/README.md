@@ -58,10 +58,12 @@ one tap at a time. A page with no orders opens on "Where to rest".
   side (and a tenth of the target more, so that the next small change does
   not stop it again), moves the order to a better price, adds shares,
   rests a gone order again, or rests the exit order for shares that he now
-  has. It is offered only when all his orders in that market then earn at
-  least 5 cents a day more after the cost of fills ("The expected value"),
-  and when he has the money. For a new price the reward is the lower of the
-  book now and the average of six hours.
+  has. It is offered only when it is worth its risk, and when he has the
+  money. An order that almost never fills must bring 5 cents a day more.
+  One that can fill must bring 10 cents a day after its fills ("The
+  expected value"), and its fills must cost less than half of what it
+  brings. For a new price the reward is the lower of the book now and the
+  average of six hours.
 - **The least risk** (owner, the same day, on a button that wanted 156
   shares at the best price: "wouldn't it be smarter to put the extra shares
   far away from the midpoint so they are less likely to get snatched up. In
@@ -69,12 +71,11 @@ one tap at a time. A page with no orders opens on "Where to rest".
   risk"). Shares that only fill a side up have to count, not to earn. They
   rest half a cent inside the Max Spread, about 4 to 5 cents behind the
   best price. In the recorded books an order there still counted 97.8% of
-  the next 24 hours (at the limit itself: 95.1%). At the best price is the
-  second choice, for a market where only the new shares would earn. For
-  every other fix, of the ways that bring back what the side earned before
-  (or else at least half of the most that can be had) it is the one whose
-  fills cost least; and of more shares, the fewest that do it. One step in
-  front of everybody is therefore the last choice.
+  the next 24 hours (at the limit itself: 95.1%). They never go to the best
+  price. For every other fix, of the ways that bring back what the side
+  earned before (or else at least half of the most that can be had) it is
+  the one whose fills cost least; and of more shares, the fewest that do
+  it. One step in front of everybody is therefore the last choice.
 - **What it brings back** is no more than his order earned in the last hour
   while its market paid (or in the last six hours, when that was less than
   three minutes): other people's orders come back too. The first case was
@@ -85,8 +86,8 @@ one tap at a time. A page with no orders opens on "Where to rest".
   other people came in at 93.6¢ and 93.7¢, and after half a minute all of
   them left. The book of the other minutes said 59 cents a day for his
   order, and it had earned 41 while the side was paid.
-- **Starts and stops**: a market that began to pay three times or more in
-  the last hour. The tab says so, says how much of the hour it paid, and
+- **Starts and stops**: a market that began to pay two times or more in the
+  last hour. The tab says so, says how much of the hour it paid, and
   shows the same order in the half minute in which it pays and in the
   minutes in which it does not. His orders of now are counted in the hour
   before them too: when his extra shares hold the side, its starts and
@@ -102,9 +103,9 @@ one tap at a time. A page with no orders opens on "Where to rest".
   where the market paid half of the last six hours or more. Else cancel it,
   with the button: an order that earns nothing can still fill. An order
   that sells his shares is never one to cancel.
-- **Earns again**: it came back in the last minutes. Where a side is only
-  just large enough and the market stopped in the last hour, a small order
-  that keeps it paid is offered.
+- **Earns again**: an order that had earned nothing came back in the last
+  minutes. Where a side is only just large enough and the market stopped in
+  the last hour, a small order that keeps it paid is offered.
 - While the feed is not fresh, nothing is judged.
 
 ### The "Where to rest" tab
