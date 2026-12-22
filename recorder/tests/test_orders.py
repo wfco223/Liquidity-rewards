@@ -43,7 +43,7 @@ class Near:
         self.ex, self.live_book = ex, True
         self.steps = {OH: 0.001, MK: 0.01}
         self.reward = {"program": True, "now": 1.5, "why": "", "avg": 1.4457, "min": 354.0}
-        self.known, self.ago = {}, None
+        self.known, self.ago, self.price = {}, None, None
         self.cancelled, self.taps, self.changes = [], [], 0
 
     def watched(self):
@@ -69,6 +69,9 @@ class Near:
 
     def cancel_sent(self, oid):
         self.cancelled.append(oid)
+
+    def paid(self, slug):
+        return self.price
 
     def tapped(self, *a):
         self.taps.append(a)
@@ -997,8 +1000,17 @@ class NothingActsOnItsOwn(unittest.TestCase):
 
     def test_the_change_order_call_and_the_cancel_all_call_are_never_used(self):
         text = self.read("orders.py") + self.read("live.html")
-        for word in ("/modify", "reprice(", "cancel_all", "taker="):
+        for word in ("/modify", "reprice(", "cancel_all"):
             self.assertFalse(word in text, word)
+
+    def test_one_place_only_can_trade_at_once_and_only_with_a_ticket_of_that_kind(self):
+        text = self.read("orders.py")
+        self.assertEqual(re.findall(r"taker=\S+", text), ['taker="sweep")'])
+        send = text[text.index("def _send_now"):text.index("def _dealt")]
+        self.assertIn('taker="sweep"', send)
+        self.assertEqual(re.findall(r"self\._send_now\(", text), ["self._send_now("])
+        self.assertIn('if o["now"]:\n            return self._send_now(o, look)', text)
+        self.assertEqual(re.findall(r"_ticket\(slug, side, [^)]*, (True|False)\)", text), ["True", "False"])
 
     def test_the_page_sends_the_key_in_a_header_and_only_to_its_own_server(self):
         text = self.read("live.html")
