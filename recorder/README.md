@@ -105,6 +105,15 @@ one tap at a time. A page with no orders opens on "Where to rest".
   where the market paid half of the last six hours or more. Else cancel it,
   with the button: an order that earns nothing can still fill. An order
   that sells his shares is never one to cancel.
+- **You can cancel** (owner, the same day, of support orders on sides that
+  have enough shares without them: "add situations like that in the
+  recommended tab to cancel"): an order that only holds the Target Size,
+  where the other orders held it for three hours without a gap and hold
+  10% more than it now. In 42 hours of recorded books, state sides like
+  that were short for 2.5% of the next six hours. The row has the money
+  behind the order, and what his other orders there earn. Never an order
+  that takes his shares out, one order a side at a time, and none in a
+  market that has something to fix.
 - **Earns again**: an order that had earned nothing came back in the last
   minutes. Where a side is only just large enough and the market stopped in
   the last hour, a small order that keeps it paid is offered.

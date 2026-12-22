@@ -244,6 +244,55 @@ class Stopped(unittest.TestCase):
         self.assertIsNone(row(market(orders=[his(idle=None)])))       # not known since when: the recorder is not sure
 
 
+class NotNeeded(unittest.TestCase):
+    """Support orders (owner, 2026-12-22: "add situations like that in the recommended tab to cancel")."""
+    BOOK = {"0.108": "300", "0.147": "156"}
+
+    def m(self, asks=None, support=None, **kw):
+        o = his("ask", .147, 156.0, "s", idle=None, holds=True, far=True, **(support or {}))
+        m = market({"0.097": "900"}, asks or self.BOOK, [o, his("bid", .097, 515.46, "b", idle=None)], **kw)
+        m["his"][0].update(holds=True, far=True)
+        return m
+
+    def test_the_others_hold_the_side(self):
+        r = drops.not_needed(self.m(), "ask", lambda o: 3 * 3600.0)
+        self.assertEqual((r["state"], r["cancel"], r["money"], r["fix"]), ("spare", "s", 156 * .853, []))
+        self.assertEqual(r["why"], "This order holds the ask side at its minimum of 200 shares, and the side does not need it: it has 300 without this "
+                                   "order, and it had enough for the last 3 hours.")
+        self.assertIn("A cancel takes $133.07 off the orders that can fill. Your other orders here earn $", r["say"])
+        self.assertIsNone(drops.not_needed(self.m(), "bid", lambda o: 3 * 3600.0))       # his bid earns: it is no support order
+
+    def test_when_it_stays(self):
+        self.assertIsNone(drops.not_needed(self.m(), "ask", lambda o: 2 * 3600.0))                             # not long enough
+        self.assertIsNone(drops.not_needed(self.m({"0.108": "210", "0.147": "156"}), "ask", lambda o: 1e9))    # only just enough
+        self.assertIsNone(drops.not_needed({**self.m(), "net": 50.0}, "ask", lambda o: 1e9))                   # it takes his shares out
+        self.assertIsNone(drops.not_needed(self.m(support={"intent": "SELL_LONG"}), "ask", lambda o: 1e9))
+        self.assertIsNone(drops.not_needed(self.m(term=None), "ask", lambda o: 1e9))
+
+    def test_a_fill_would_make_the_short_larger(self):
+        self.assertIn("A fill would add to the 181.82 shares that you are short here.",
+                      drops.not_needed({**self.m(), "net": -181.82}, "ask", lambda o: 1e9)["say"])
+
+    def test_two_support_orders_go_one_at_a_time(self):
+        m = self.m()
+        m["his"].append({**m["his"][0], "id": "t", "price": .148, "qty": 20.0})
+        m["asks"] = {**self.BOOK, "0.148": "20"}
+        self.assertEqual(drops.not_needed(m, "ask", lambda o: 1e9)["cancel"], "s")
+
+    def test_how_long_the_others_held_it(self):
+        past, t0 = spots.Past(), NOW - 7200
+        o = {"side": "ask", "price": .147, "qty": 156.0, "first_ms": (t0 + 1800) * 1000}
+        full, short = ((.108, 300.0),), ((.108, 100.0), (.147, 156.0))
+        past.snaps["m"] = collections.deque([(t0, .1, ((.097, 900.0),), full), (t0 + 3600, .1, ((.097, 900.0),), short),
+                                             (t0 + 3660, .1, ((.097, 900.0),), full)])
+        past.at = NOW
+        self.assertEqual(past.held_for("m", o, .001, VA, NOW, 3 * 3600), 3540.0)          # from the end of the gap that his order covered
+        past.snaps["m"][1] = (t0 + 3600, spots.UNKNOWN, (), ())
+        self.assertEqual(past.held_for("m", o, .001, VA, NOW, 3 * 3600), 7140.0)          # not recorded: not counted
+        self.assertEqual(past.held_for("m", o, .001, VA, NOW, 1800), 1800.0)
+        self.assertEqual(past.held_for("other", o, .001, VA, NOW, 1800), 0.0)
+
+
 class Less(unittest.TestCase):
     BIDS, ASKS = {"0.30": "900"}, {"0.31": "250", "0.32": "400"}
 

@@ -538,6 +538,18 @@ class Past:
             usd += s * mine / sum(score) * (term.get("side_pool") or 0.0)
         return usd / paid if paid >= 3 * PAST_EVERY_S - EPS else None
 
+    def held_for(self, slug: str, off: dict, tick: float, term: dict, end: float, window_s: float) -> float:
+        """For how many seconds up to `end`, at most `window_s`, the side of
+        his order `off` held the Target Size in every reading without it.
+        Time that was not recorded does not count."""
+        side, since, held_s = off["side"], (off.get("first_ms") or 0) / 1000.0, 0.0
+        for snap, s, held, _pays in self._readings(slug, term, end, window_s):
+            q = held[side]
+            if snap[0] >= since - PAST_EVERY_S:       # it can be in this reading, where the side reached as far as its price
+                q -= sum(min(x, off["qty"]) for p, x in snap[2 if side == "bid" else 3] if abs(p - off["price"]) < tick / 2)
+            held_s = held_s + s if snap[1] is not None and q >= term["target"] - EPS else 0.0
+        return held_s
+
     def last_short(self, slug: str, term: dict, end: float, window_s: float, his=()) -> dict:
         """What each side held at the last reading of the window in which
         the market did not pay, with `his` orders of now in it:
