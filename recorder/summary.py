@@ -73,11 +73,13 @@ def build(status: dict, rows: list[dict], mine_view: dict | None, mine_markets: 
         closed = [d for d in days if not d.get("open")]
         slim = lambda d: {k: d.get(k) for k in ("day", "est", "hours", "paid", "est_posted",  # noqa: E731
                                                 "ratio", "open")}
+        # an order he cancelled from the page can stay on the exchange's list for minutes
+        resting = [o for o in mine_view.get("orders") or [] if not o.get("cancel_ms")]
         out["mine"] = {
             "read_at_ms": mine_view.get("read_at_ms") or 0, "error": mine_view.get("error") or "",
-            "n_orders": len(mine_view.get("orders") or []),
+            "n_orders": len(resting),
             "rate_now": mine_view.get("est_day") or 0.0,
-            "earning": sum(1 for o in mine_view.get("orders") or [] if o.get("pays")),
+            "earning": sum(1 for o in resting if o.get("pays")),
             "today": None if today is None else slim(today),
             "yesterday": slim(closed[0]) if closed else None,
             "days": [slim(d) for d in days[:DAYS]],
@@ -89,5 +91,5 @@ def build(status: dict, rows: list[dict], mine_view: dict | None, mine_markets: 
                         "why": o.get("why") or "",
                         "pred_1h": (o.get("pred") or {}).get("1h"),
                         "pred_6h": (o.get("pred") or {}).get("6h")}
-                       for o in (mine_view.get("orders") or [])[:ORDERS]]}
+                       for o in resting[:ORDERS]]}
     return out

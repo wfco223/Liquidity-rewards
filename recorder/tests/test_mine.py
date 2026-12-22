@@ -411,7 +411,7 @@ class Page(unittest.IsolatedAsyncioTestCase):
         try:
             async with websockets.serve(standin.handler, "127.0.0.1", 0) as server:
                 port = server.sockets[0].getsockname()[1]
-                env = {"POLYMARKET_KEY_ID": "key-1", "POLYMARKET_SECRET_KEY": secret,
+                env = {"RECORDER_REFILL": "0", "POLYMARKET_KEY_ID": "key-1", "POLYMARKET_SECRET_KEY": secret,
                        "RECORDER_DIR": os.path.join(tmp, "out"), "RECORDER_CHUNK_S": "1",
                        "RECORDER_REST_S": "0", "RECORDER_WS_URL": f"ws://127.0.0.1:{port}",
                        "RECORDER_MARKETS_FILE": os.path.join(tmp, "markets.txt"),

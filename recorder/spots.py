@@ -215,6 +215,22 @@ def own_estimates(bids: dict, asks: dict, tick: float, term: dict, mine: list[di
     return out
 
 
+def new_order(bids: dict, asks: dict, tick: float, term: dict, side: str, price: float,
+              qty: float) -> dict:
+    """What ONE more order would earn on this book, and why when it earns
+    nothing: the book with the order in it, read by own_estimates. So the
+    number before an order is placed is the number "My orders" shows
+    after it (recorder/orders.py, the review)."""
+    own = dict(bids if side == "bid" else asks)
+    here = next((p for p in own if abs(float(p) - price) < tick / 2), None)
+    if here is None:
+        own[f"{price:.4f}"] = str(qty)
+    else:
+        own[here] = str(float(own[here]) + qty)
+    return own_estimates(own if side == "bid" else bids, asks if side == "bid" else own, tick, term,
+                         [{"id": "new", "side": side, "price": price, "qty": qty}])[0]
+
+
 def walk(levels, qty: float):
     """The average price for `qty` traded against `levels` (best first),
     or None when they do not hold that much."""

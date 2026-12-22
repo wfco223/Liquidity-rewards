@@ -190,6 +190,11 @@ class Recorder:
         return [self._line({"t": "c", "r": now_ns, "ev": "close", "conn": conn,
                             "why": str(why)[:200]})]
 
+    def sure(self, slug: str) -> bool:
+        """This market's book was sent since its connection last opened:
+        what is known of it is the feed's word, not a leftover."""
+        return slug in self._known and slug not in self._after_gap
+
     def forget(self, keep: set[str]) -> None:
         """Markets taken off the list: drop their books."""
         for slug in list(self._known - keep):

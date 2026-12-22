@@ -91,6 +91,12 @@ def num(v) -> float:
 
 
 NO_PRICE = "the price of this order was not read - not scored"
+# after a cancel from the page (recorder/orders.py) the exchange's list can
+# show the order for some minutes more: it is not measured any more, and
+# the page says so. Still listed after this long, it counts as resting again
+CANCEL_LAG_S = 600.0
+CANCEL_SENT = "cancel sent - the exchange still lists it"
+CHANGED_LATELY_S = 120.0
 
 
 def order_of(o: dict) -> dict | None:
@@ -110,6 +116,11 @@ def order_of(o: dict) -> dict | None:
         return None
     return {"id": oid, "s": slug, "side": side, "price": num(o.get("price")), "qty": qty,
             "intent": intent.replace("ORDER_INTENT_", ""), "created": str(o.get("createTime") or "")}
+
+
+def leaving(rec: dict, now: float) -> bool:
+    """His cancel of this order was taken by the exchange not long ago."""
+    return now - (rec.get("cancel_ms") or 0) / 1000.0 < CANCEL_LAG_S
 
 
 class Account:
@@ -221,7 +232,7 @@ class Mine:
                 touched.add(r["s"])
         for oid in [k for k in self.orders if k not in seen]:
             rec = self.orders.pop(oid)
-            self._event(ms, "left", rec)
+            self._event(ms, "cancelled" if leaving(rec, now) else "left", rec)
             self.done.append({k: rec.get(k) for k in ("id", "s", "side", "price", "qty", "first_ms",
                                                       "earned", "life_s", "pred", "found")}
                              | {"left_ms": ms})
@@ -236,11 +247,42 @@ class Mine:
             else:
                 self.mark.pop(slug, None)
 
+    # -- what the page's order taps tell the tracker (recorder/orders.py) ------
+    def cancel_sent(self, order_id: str, now: float) -> None:
+        """His tap cancelled this order and the exchange took the cancel.
+        It is added up to now and measured no more, listed or not."""
+        rec = self.orders.get(order_id)
+        if rec is None:
+            return
+        self._accrue(rec["s"], now)
+        rec["cancel_ms"] = int(now * 1000)
+        self._reprice(rec["s"], now)
+
+    def tapped(self, slug: str, side: str, price: float, qty: float, note: str, now: float) -> None:
+        """An order tap that did not end as a resting order: kept in the
+        list of changes with the answer in words. (One that rests shows
+        itself, as "placed", at the next read of the open list.)"""
+        self.events.append({"ms": int(now * 1000), "kind": "tap", "id": "", "s": slug, "side": side,
+                            "price": price, "qty": qty, "est_day": 0.0, "earned": 0.0, "was": "",
+                            "note": str(note)[:300]})
+
+    def changed_ago(self, slug: str, now: float) -> float | None:
+        """Seconds since an order of his in this market last left the list
+        or changed its size, when that is under two minutes and was not
+        his own cancel: the exchange's position can be behind that."""
+        for e in reversed(self.events):
+            ago = now - e["ms"] / 1000.0
+            if ago > CHANGED_LATELY_S:
+                return None
+            if e["s"] == slug and e["kind"] in ("left", "changed"):
+                return max(ago, 0.0)
+        return None
+
     def _event(self, ms: int, kind: str, rec: dict, was: str = "") -> None:
         self.events.append({"ms": ms, "kind": kind, "id": rec["id"], "s": rec["s"],
                             "side": rec["side"], "price": rec["price"], "qty": rec["qty"],
                             "est_day": round(rec.get("est_day") or 0.0, 4),
-                            "earned": round(rec.get("earned") or 0.0, 4), "was": was})
+                            "earned": round(rec.get("earned") or 0.0, 6), "was": was})
 
     # -- the measurement -----------------------------------------------------
     # MEASURED (after the fact): each order's estimate on the book as it
@@ -258,6 +300,8 @@ class Mine:
         dt = now - last
         hour = str(int(now // 3600 * 3600))
         for rec in self.by_market.get(slug, ()):
+            if leaving(rec, now):
+                continue
             rec["life_s"] = rec.get("life_s", 0.0) + dt
             if rec["est_day"] > 0:
                 usd = rec["est_day"] * dt / 86400.0
@@ -280,9 +324,11 @@ class Mine:
         # an order whose price was not read is never scored: a price of 0
         # would put it behind every other order and call that a result
         for rec in recs:
-            if not 0 < rec["price"] < 1:
+            if leaving(rec, now):
+                rec.update(est_day=0.0, share=0.0, pays=False, why=CANCEL_SENT)
+            elif not 0 < rec["price"] < 1:
                 rec.update(est_day=0.0, share=0.0, pays=False, why=NO_PRICE)
-        recs = [rec for rec in recs if 0 < rec["price"] < 1]
+        recs = [rec for rec in recs if 0 < rec["price"] < 1 and not leaving(rec, now)]
         got = own_estimates(self.live.books.bids[slug], self.live.books.asks.get(slug) or {},
                             tick, term, recs)
         for rec, g in zip(recs, got):
@@ -387,16 +433,16 @@ class Mine:
             slugs = set(est.get(day, {})) | {k.split("|", 1)[1] for k in self.paid if k.startswith(day + "|")}
             for slug in slugs:
                 p = self.paid.get(f"{day}|{slug}")
-                markets.append({"s": slug, "est": round(est.get(day, {}).get(slug, 0.0), 4),
+                markets.append({"s": slug, "est": round(est.get(day, {}).get(slug, 0.0), 6),
                                 "paid": None if p is None else round(p["usd"], 4),
                                 "status": "" if p is None else p["status"]})
             markets.sort(key=lambda m: -(m["est"] + (m["paid"] or 0.0)))
             posted = [m for m in markets if m["paid"] is not None]
             est_posted = sum(m["est"] for m in posted)
-            out.append({"day": day, "est": round(sum(m["est"] for m in markets), 4),
+            out.append({"day": day, "est": round(sum(m["est"] for m in markets), 6),
                         "hours": round(cov.get(day, 0.0) / 3600.0, 2),
                         "paid": round(sum(m["paid"] for m in posted), 4) if posted else None,
-                        "est_posted": round(est_posted, 4),
+                        "est_posted": round(est_posted, 6),
                         "ratio": (round(sum(m["paid"] for m in posted) / est_posted, 3)
                                   if posted and est_posted > 0 else None),
                         "open": day == utc_day(now), "markets": markets[:60]})
@@ -414,9 +460,10 @@ class Mine:
                    "group": group, "name": name, "share": round(rec["share"], 5),
                    "est_day": round(rec["est_day"], 4),
                    "est_at_place": None if rec["est_at_place"] is None else round(rec["est_at_place"], 4),
-                   "earned": round(rec["earned"], 4), "paid_s": round(rec["paid_s"]),
+                   "earned": round(rec["earned"], 6), "paid_s": round(rec["paid_s"]),
                    "life_s": round(rec.get("life_s") or 0.0), "pred": rec.get("pred") or {},
                    "found": bool(rec.get("found")),
+                   "cancel_ms": rec["cancel_ms"] if leaving(rec, now) else 0,
                    "avg_day": (round(rec["earned"] / rec["life_s"] * 86400.0, 4)
                                if (rec.get("life_s") or 0.0) >= 60 else None)}
             term = self.terms.by_slug.get(slug)
@@ -447,13 +494,47 @@ class Mine:
                 j = json.load(f)
         except (OSError, ValueError):
             return
-        self.hours = {k: float(v) for k, v in (j.get("hours") or {}).items()}
-        self.covered = {k: float(v) for k, v in (j.get("covered") or {}).items()}
-        self.paid = dict(j.get("paid") or {})
-        self.orders = dict(j.get("orders") or {})
-        self.events.extend(j.get("events") or [])
-        self.done.extend(j.get("done") or [])
+        self.take_state(j)
+
+    def empty(self) -> bool:
+        """Nothing measured and nothing known: a start on an empty disk."""
+        return not (self.orders or self.hours or self.covered or self.paid or self.done)
+
+    def state(self) -> dict:
+        """All that is kept from one start to the next: the file on the
+        disk, and what a new copy of the server is handed at a deploy
+        (recorder/handover.py)."""
+        return {"hours": self.hours, "covered": self.covered, "paid": self.paid,
+                "orders": self.orders, "events": list(self.events), "done": list(self.done)}
+
+    def take_state(self, j: dict) -> bool:
+        """Take a kept state. A state of the wrong shape is refused whole
+        and changes nothing."""
+        try:
+            hours = {str(k): float(v) for k, v in (j.get("hours") or {}).items()}
+            covered = {str(k): float(v) for k, v in (j.get("covered") or {}).items()}
+            for k in hours:
+                float(k.rsplit("|", 1)[1])
+            for k in covered:
+                float(k)
+            paid, orders = dict(j.get("paid") or {}), dict(j.get("orders") or {})
+            events, done = list(j.get("events") or []), list(j.get("done") or [])
+            for rec in orders.values():
+                if not (isinstance(rec, dict) and rec.get("id") and rec.get("s")
+                        and rec.get("side") in ("bid", "ask")):
+                    return False
+                float(rec["price"]), float(rec["qty"])
+        except (AttributeError, TypeError, ValueError, IndexError, KeyError):
+            return False
+        self.hours, self.covered, self.paid, self.orders = hours, covered, paid, orders
+        self.events.clear()
+        self.events.extend(events)
+        self.done.clear()
+        self.done.extend(done)
         self.first = not self.orders
+        self.mark = {}
+        self._index()
+        return True
 
     def save(self, now: float) -> None:
         if not self.path:
@@ -465,9 +546,7 @@ class Mine:
             os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
             tmp = self.path + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
-                json.dump({"hours": self.hours, "covered": self.covered, "paid": self.paid,
-                           "orders": self.orders, "events": list(self.events),
-                           "done": list(self.done)}, f)
+                json.dump(self.state(), f)
             os.replace(tmp, self.path)
             self.saved_at = now
         except OSError as e:

@@ -1,7 +1,9 @@
 """The recorder: watch a list of markets and write down every book
-change and every trade. READ-ONLY — it subscribes to the exchange's
-market feed and reads public books; there is no code path here to an
-order, a cancel, a transfer or any account call.
+change and every trade. Everything it does by itself ONLY READS: the
+exchange's market feed, public books, the reward terms and, for the live
+page, the owner's own orders and payouts. The one part that can place or
+cancel an order is recorder/orders.py, for a tap of the owner on the
+page; it is not even loaded where there is no page with a key.
 
 Runs as its own process beside the app (launcher.py starts it when
 recorder/ACTIVE ships in the image), so a fault here cannot touch the
@@ -34,6 +36,14 @@ Settings (environment; every one has a default):
                         read only with the live page on and DASH_PASSWORD set)
   RECORDER_TERMS        0 = do not read the reward terms (the page's
                         "where to rest" tab then has nothing to show)
+  RECORDER_REFILL       0 = do not read the last six hours back from the
+                        recorded files after a start (recorder/refill.py)
+  RECORDER_SELF_URL     the page's own address: a new copy asks the old one
+                        for the measured totals at a deploy. Unset = it does
+                        not (recorder/handover.py)
+  RECORDER_ORDERS       0 = the page cannot place or cancel orders. Else it
+                        can, by the owner's taps, where the page also reads
+                        his orders (recorder/orders.py)
 """
 
 from __future__ import annotations
@@ -52,8 +62,8 @@ from .core import Recorder
 from .live import Live, Server, port_from
 from .mine import EARNINGS_EVERY_S, MINE_EVERY_S, Account, Mine, utc_day
 from .sink import Chunk, GitHubStore, LocalStore, Spool, iso
-from .spots import PAST_EVERY_S, Past, rows as spot_rows
-from . import refill, summary
+from .spots import PAST_EVERY_S, WINDOWS, Past, levels_of, new_order, rows as spot_rows
+from . import handover, refill, summary
 from .terms import HOST as TERMS_HOST, Terms
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -74,6 +84,7 @@ TERMS_LIST_EVERY_S = 6 * 3600.0
 EARLY_CUT_BYTES = 8 * 1024 * 1024
 FIRST_STATUS_S = 60.0
 SILENT_AFTER_S = 300.0
+FEED_FRESH_S = 20.0           # an order tap trusts the live book while the feed was heard this lately
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{2,150}$")
 
 
@@ -199,6 +210,14 @@ class Runner:
         # the six hours before this start, read back once from the
         # recorded files on the public data branch (recorder/refill.py)
         self.refill = {"state": "off", "error": ""}
+        # the measured totals, asked of the old copy of this server at a
+        # deploy (recorder/handover.py)
+        self.handover = {"state": "off", "note": ""}
+        # orders from the page (recorder/orders.py): that file is loaded only
+        # beside the tracker of his orders (start_orders)
+        self.orders = None
+        self.orders_say = {"on": False, "note": ""}
+        self.look_again = False       # an order tap wants the open list read at once
         self._spots_cache: dict = {}
         self._widget_cache = None
         self.stop = asyncio.Event()
@@ -463,7 +482,7 @@ class Runner:
         return {
             "written": iso(now), "boot": self.boot, "started": iso(self.started),
             "uptime_hours": round((now - self.started) / 3600, 2),
-            "read_only": True,
+            "read_only": self.orders is None,
             "markets": {"listed": len(self.markets), "from": self.markets_from,
                         "heard": sum(1 for s in self.markets if s in heard),
                         "silent": len(silent), "silent_sample": silent[:20],
@@ -491,6 +510,8 @@ class Runner:
                                     "connections", "last_frame_age_s", "lag_ms",
                                     "trade_check", "rest_check", "files")}
         out["refill"] = dict(self.refill)
+        out["handover"] = dict(self.handover)
+        out["orders"] = dict(self.orders_say)
         return out
 
     async def terms_loop(self) -> None:
@@ -531,6 +552,7 @@ class Runner:
                            "earnings_hosts": (self.env["RECORDER_TRADE_API"],)}
                           if self.env.get("RECORDER_TRADE_API") else {}))
         while not self.stop.is_set():
+            self.look_again = False
             try:
                 rows = await asyncio.to_thread(acct.open_orders)
                 self.mine.take_orders(rows, time.time())
@@ -550,7 +572,9 @@ class Runner:
                     self._err(f"my orders, payouts: {type(e).__name__}: {e}")
             if now - self.mine.saved_at > 300:
                 await asyncio.to_thread(self.mine.save, now)
-            await self._sleep(MINE_EVERY_S)
+            until = time.time() + MINE_EVERY_S
+            while not self.stop.is_set() and not self.look_again and time.time() < until:
+                await self._sleep(min(0.5, max(until - time.time(), 0.0)))
         self.mine.save(time.time())
 
     async def past_loop(self) -> None:
@@ -560,6 +584,90 @@ class Runner:
             if self.terms.by_slug:
                 self.past.sample(self.live, self.terms, time.time())
             await self._sleep(PAST_EVERY_S)
+
+    # -- orders from the page (recorder/orders.py) -----------------------------
+    def start_orders(self) -> None:
+        """Let the page's three order calls answer his taps. They go with
+        the tracker of his orders: the live page is on, a page key is set
+        and the exchange keys are set. The page key is enough (owner,
+        2026-12-21: "orders don't need a second code"). Nothing is placed
+        here or by any loop."""
+        if self.mine is None or not self.env.get("DASH_PASSWORD") or self.env.get("RECORDER_ORDERS", "1") == "0":
+            return
+        try:
+            from .orders import QTY_MAX, Orders, TapClient
+            client = TapClient(self.key_id, self.secret, self.env.get("RECORDER_TRADE_API", ""),
+                               self.env.get("RECORDER_GATEWAY", ""))
+            self.orders = Orders(client, TapSide(self, asyncio.get_running_loop()), say=say)
+            self.orders_say = {"on": True, "note": "", "most": QTY_MAX}
+            say("orders from the page: ON — each one by a tap of the owner, and none in any other way")
+        except Exception as e:  # noqa: BLE001 — the page goes on without them, and says so
+            self.orders = None
+            self.orders_say = {"on": False, "note": f"Orders from this page did not start: {type(e).__name__}."}
+            say(f"orders from the page: they did not start — {type(e).__name__}: {e}")
+
+    def book_now(self, slug: str) -> tuple[list, list] | None:
+        """One market's book as the feed has it, best price first; None
+        when the feed that carries it is down, was not heard lately, or
+        has not sent this market's book since it last connected."""
+        if slug not in self.live.books.bids or not self.rec.sure(slug):
+            return None
+        for conn, slugs in enumerate(plan(self.markets)[0]):
+            if slug in slugs:
+                heard = [self.rec.heard[s] for s in slugs if s in self.rec.heard]
+                if ((self.conn_state.get(conn) or {}).get("state") != "live" or not heard
+                        or time.time_ns() - max(heard) > FEED_FRESH_S * 1e9):
+                    return None
+                return (levels_of(self.live.books.bids[slug], True),
+                        levels_of(self.live.books.asks.get(slug) or {}, False))
+        return None
+
+    def estimate_now(self, slug: str, side: str, price: float, qty: float) -> dict | None:
+        """What one new order would earn a day: the average over the last
+        six hours of readings, and the book now with the reason when it
+        earns nothing."""
+        term = self.terms.by_slug.get(slug)
+        if term is None:
+            return {"program": False} if self.terms.by_slug else None
+        if slug not in self.live.books.bids:
+            return None
+        tick = self.live.tick.get(slug, 0.01)
+        one = new_order(self.live.books.bids[slug], self.live.books.asks.get(slug) or {}, tick, term,
+                        side, price, qty)
+        past = self.past.order(slug, side, price, qty, tick, term, time.time(), WINDOWS[-1][1])
+        return {"program": True, "now": one["est_day"], "why": one["why"],
+                "avg": past["avg"] if past else None, "min": past["min"] if past else 0.0}
+
+    def give_handover(self) -> dict:
+        """What the next copy of this server is handed at a deploy."""
+        return {"at_ms": int(time.time() * 1000), "boot": self.boot,
+                "state": self.mine.state()}
+
+    async def take_handover(self) -> None:
+        """Before this copy opens its port: when its own disk had nothing,
+        ask the page's address for the kept state. At a deploy the old
+        copy still answers there. One try, eight seconds."""
+        url = self.env.get("RECORDER_SELF_URL", "")
+        if not url:
+            self.handover = {"state": "off", "note": "no page address in the settings"}
+            return
+        if not self.mine.empty():
+            self.handover = {"state": "not needed", "note": "this copy's own disk had the totals"}
+            return
+        got, note = await asyncio.to_thread(handover.fetch, url, self.env.get("DASH_PASSWORD", ""))
+        if got is None:
+            self.handover = {"state": "none", "note": note}
+        elif got.get("boot") == self.boot:
+            self.handover = {"state": "none", "note": "the answer came from this copy itself"}
+        elif not self.mine.take_state(got["state"]):
+            self.handover = {"state": "none", "note": "the old copy's state was not usable"}
+        else:
+            self.mine.save(time.time())
+            self.handover = {"state": "taken", "note": "", "from_boot": str(got.get("boot", ""))[:16],
+                             "at_ms": int(got.get("at_ms") or 0), "orders": len(self.mine.orders),
+                             "hours": len(self.mine.covered)}
+        say(f"handover: {self.handover['state']}"
+            + (f" — {self.handover['note']}" if self.handover.get("note") else ""))
 
     async def refill_loop(self) -> None:
         """Once after a start: the readings of the last six hours from
@@ -643,7 +751,7 @@ class Runner:
     # -- run -----------------------------------------------------------------
 
     async def run(self) -> None:
-        say(f"starting — read-only; files to {self.spool.store.note}; "
+        say(f"starting — files to {self.spool.store.note}; "
             f"a file every {self.chunk_s:.0f}s")
         tasks = [asyncio.create_task(self.markets_loop()),
                  asyncio.create_task(self.file_loop()),
@@ -660,6 +768,8 @@ class Runner:
                                                   or "/tmp/recorder-state", "mine.json"),
                                      past=self.past)
                     self.live.on_book = self.mine.on_book
+                    await self.take_handover()
+                self.start_orders()
                 self.http = await Server(self.live, self.live_status,
                                          self.env.get("DASH_PASSWORD", ""),
                                          spots=self.spots_view,
@@ -667,7 +777,11 @@ class Runner:
                                          if self.mine is not None else None,
                                          widget=self.widget_view
                                          if self.env.get("RECORDER_WIDGET", "1") != "0"
-                                         else None).start(port)
+                                         else None,
+                                         handover=self.give_handover
+                                         if self.mine is not None else None,
+                                         orders=self.orders.handle if self.orders is not None else None
+                                         ).start(port)
                 if self.mine is not None:
                     tasks.append(asyncio.create_task(self.mine_loop()))
                 if self.env.get("RECORDER_TERMS", "1") != "0":
@@ -691,6 +805,48 @@ class Runner:
         except asyncio.TimeoutError:
             say("stop: the last upload did not finish in 30s")
         say("stopped")
+
+
+class TapSide:
+    """The running recorder, as an order tap may ask it (recorder/orders.py).
+    A tap waits on the exchange on a thread of its own; the books, the
+    readings and the tracker belong to the recorder's loop, so each
+    question about them is asked and answered there."""
+
+    def __init__(self, runner: Runner, loop):
+        self.r, self.loop = runner, loop
+
+    def _there(self, fn, *args):
+        async def call():
+            return fn(*args)
+        return asyncio.run_coroutine_threadsafe(call(), self.loop).result(timeout=5.0)
+
+    def watched(self) -> set[str]:
+        return set(self.r.markets)
+
+    def book(self, slug: str):
+        return self._there(self.r.book_now, slug)
+
+    def step(self, slug: str) -> float | None:
+        return self.r.live.tick.get(slug)
+
+    def estimate(self, slug: str, side: str, price: float, qty: float) -> dict | None:
+        return self._there(self.r.estimate_now, slug, side, price, qty)
+
+    def market_of(self, order_id: str) -> str:
+        return self._there(lambda: (self.r.mine.orders.get(order_id) or {}).get("s", ""))
+
+    def changed_ago(self, slug: str) -> float | None:
+        return self._there(lambda: self.r.mine.changed_ago(slug, time.time()))
+
+    def cancel_sent(self, order_id: str) -> None:
+        self._there(lambda: self.r.mine.cancel_sent(order_id, time.time()))
+
+    def tapped(self, slug: str, side: str, price: float, qty: float, note: str) -> None:
+        self._there(lambda: self.r.mine.tapped(slug, side, price, qty, note, time.time()))
+
+    def changed(self) -> None:
+        self.r.look_again = True
 
 
 def main() -> int:
