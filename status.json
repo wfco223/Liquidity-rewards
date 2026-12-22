@@ -1,8 +1,8 @@
 {
- "written": "2026-12-22T09:15:01Z",
+ "written": "2026-12-22T09:30:01Z",
  "boot": "6b29fbd2",
  "started": "2026-12-22T04:25:54Z",
- "uptime_hours": 4.82,
+ "uptime_hours": 5.07,
  "read_only": true,
  "markets": {
   "listed": 162,
@@ -17,9 +17,9 @@
   "0": {
    "state": "live",
    "markets": 162,
-   "connects": 5,
+   "connects": 6,
    "last_close": "ConnectionClosedOK: received 1001 (going away) max connection age; then sent 1001 (going away) max connection age",
-   "since": "2026-12-22T08:19:52Z"
+   "since": "2026-12-22T09:19:08Z"
   },
   "1": {
    "state": "idle",
@@ -29,41 +29,32 @@
   }
  },
  "counts": {
-  "frames": 214311,
-  "books_same": 11834,
-  "books_full": 810,
-  "books_changed": 201466,
-  "trades": 201,
+  "frames": 224074,
+  "books_same": 12071,
+  "books_full": 972,
+  "books_changed": 210827,
+  "trades": 204,
   "unknown": 0,
   "refused": 0,
   "bad": 0
  },
- "lines": 206870,
- "files_cut": 20,
- "last_frame_age_s": 0.1,
+ "lines": 216619,
+ "files_cut": 21,
+ "last_frame_age_s": 0.0,
  "lag_ms": {
   "samples": 5000,
-  "p50": 121.0,
-  "p95": 182.8
+  "p50": 121.6,
+  "p95": 185.6
  },
  "trade_check": {
-  "markets_with_trades": 10,
-  "agree": 8,
-  "differ": 2,
-  "differ_sample": {
-   "pvwc-usp-ga-2028-11-07-dem": [
-    "2.01",
-    "3.00"
-   ],
-   "pvwc-usp-mi-2028-11-07-dem": [
-    "1.02",
-    "22.03"
-   ]
-  }
+  "markets_with_trades": 3,
+  "agree": 3,
+  "differ": 0,
+  "differ_sample": {}
  },
  "rest_check": {
-  "reads": 1144,
-  "same_version_equal": 1122,
+  "reads": 1203,
+  "same_version_equal": 1181,
   "same_version_differ": 0,
   "errors": 0,
   "http_429": 0,
@@ -71,13 +62,13 @@
  },
  "files": {
   "store": "wfco223/Liquidity-rewards branch recorder-data",
-  "files_uploaded": 20,
-  "bytes_uploaded": 6122179,
+  "files_uploaded": 21,
+  "bytes_uploaded": 6423522,
   "files_waiting": 0,
   "bytes_waiting": 0,
   "files_lost": 0,
   "lost_sample": [],
-  "last_file": "rec/2026-12-22/20261222T090000Z-6b29fbd2-00019.jsonl.gz",
+  "last_file": "rec/2026-12-22/20261222T091500Z-6b29fbd2-00020.jsonl.gz",
   "last_error": ""
  },
  "errors": []
