@@ -1,8 +1,8 @@
 {
- "written": "2026-12-22T17:15:01Z",
+ "written": "2026-12-22T17:30:01Z",
  "boot": "6b2a9de9",
  "started": "2026-12-22T15:57:29Z",
- "uptime_hours": 1.29,
+ "uptime_hours": 1.54,
  "read_only": true,
  "markets": {
   "listed": 162,
@@ -29,32 +29,32 @@
   }
  },
  "counts": {
-  "frames": 53061,
-  "books_same": 2774,
+  "frames": 64182,
+  "books_same": 3144,
   "books_full": 486,
-  "books_changed": 49777,
-  "trades": 24,
+  "books_changed": 60526,
+  "trades": 26,
   "unknown": 0,
   "refused": 0,
   "bad": 0
  },
- "lines": 51570,
- "files_cut": 6,
- "last_frame_age_s": 0.0,
+ "lines": 62542,
+ "files_cut": 7,
+ "last_frame_age_s": 0.2,
  "lag_ms": {
   "samples": 5000,
-  "p50": 116.1,
-  "p95": 166.9
+  "p50": 119.6,
+  "p95": 168.6
  },
  "trade_check": {
-  "markets_with_trades": 0,
-  "agree": 0,
+  "markets_with_trades": 2,
+  "agree": 2,
   "differ": 0,
   "differ_sample": {}
  },
  "rest_check": {
-  "reads": 306,
-  "same_version_equal": 300,
+  "reads": 365,
+  "same_version_equal": 357,
   "same_version_differ": 0,
   "errors": 0,
   "http_429": 0,
@@ -62,13 +62,13 @@
  },
  "files": {
   "store": "wfco223/Liquidity-rewards branch recorder-data",
-  "files_uploaded": 6,
-  "bytes_uploaded": 1547967,
+  "files_uploaded": 7,
+  "bytes_uploaded": 1868087,
   "files_waiting": 0,
   "bytes_waiting": 0,
   "files_lost": 0,
   "lost_sample": [],
-  "last_file": "rec/2026-12-22/20261222T170000Z-6b2a9de9-00005.jsonl.gz",
+  "last_file": "rec/2026-12-22/20261222T171500Z-6b2a9de9-00006.jsonl.gz",
   "last_error": ""
  },
  "errors": []
