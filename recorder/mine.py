@@ -37,8 +37,11 @@ What it keeps:
   * the exchange's own payout rows, per market per day, beside the
     estimate for the same market and day.
 
-A day is 00:00 to 24:00 UTC, the hour the programs' own `start` names.
-That boundary is an assumption until a paid day confirms it.
+A day is midnight to midnight Eastern Time, the exchange's own reward day.
+The first payout rows of this season (for 2026-12-21, posted the next day)
+settled it: what was measured up to 05:00 UTC is what was paid, and in 36
+of 38 markets to the cent. (Until then the days here were UTC days.) The
+exchange cuts each market's day down to a whole cent.
 
 Nothing here goes to GitHub: the repository is public. The state is one
 file on the container's disk; a new deployment starts it again.
@@ -48,6 +51,7 @@ from __future__ import annotations
 
 import calendar
 import collections
+import datetime
 import json
 import math
 import os
@@ -298,8 +302,21 @@ class Account:
         raise RuntimeError(f"earnings: {last}")
 
 
-def utc_day(ts: float) -> str:
-    return time.strftime("%Y-%m-%d", time.gmtime(ts))
+try:
+    from zoneinfo import ZoneInfo
+    ET = ZoneInfo("America/New_York")
+except Exception:  # noqa: BLE001 — a machine with no time zone data: the winter offset
+    ET = datetime.timezone(datetime.timedelta(hours=-5))
+
+
+def reward_day(ts: float) -> str:
+    """The day that the exchange pays this moment under."""
+    return datetime.datetime.fromtimestamp(ts, ET).strftime("%Y-%m-%d")
+
+
+def midnight(ts: float) -> int:
+    """When that day began, in seconds since 1970."""
+    return int(datetime.datetime.fromtimestamp(ts, ET).replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
 
 
 def in_quarters(hours: dict[str, float], covered: dict[str, float], paying: dict[str, float]) -> dict[str, list[float]]:
@@ -782,16 +799,16 @@ class Mine:
         self.paid_at = now
 
     def days(self, now: float) -> list[dict]:
-        """Per UTC day, newest first: the estimate, the hours measured,
+        """Per reward day, newest first: the estimate, the hours measured,
         and what the exchange paid on the markets the estimate covers."""
         est: dict[str, dict[str, float]] = {}
         for key, usd in self.hours.items():
             slug, hour = key.rsplit("|", 1)
-            est.setdefault(utc_day(float(hour)), {})
-            est[utc_day(float(hour))][slug] = est[utc_day(float(hour))].get(slug, 0.0) + usd
+            of_day = est.setdefault(reward_day(float(hour)), {})
+            of_day[slug] = of_day.get(slug, 0.0) + usd
         cov: dict[str, float] = {}
         for hour, s in self.covered.items():
-            cov[utc_day(float(hour))] = cov.get(utc_day(float(hour)), 0.0) + s
+            cov[reward_day(float(hour))] = cov.get(reward_day(float(hour)), 0.0) + s
         paid_days = {k.split("|", 1)[0] for k in self.paid}
         out = []
         for day in sorted(set(est) | set(cov) | paid_days, reverse=True)[:DAYS_KEEP]:
@@ -811,7 +828,7 @@ class Mine:
                         "est_posted": round(est_posted, 6),
                         "ratio": (round(sum(m["paid"] for m in posted) / est_posted, 3)
                                   if posted and est_posted > 0 else None),
-                        "open": day == utc_day(now), "markets": markets[:60]})
+                        "open": day == reward_day(now), "markets": markets[:60]})
         return out
 
     def river(self, now: float) -> dict:

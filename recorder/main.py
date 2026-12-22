@@ -69,7 +69,7 @@ import time
 
 from .core import Recorder
 from .live import Live, Server, port_from
-from .mine import EARNINGS_EVERY_S, MINE_EVERY_S, Account, Mine, leaving, utc_day
+from .mine import EARNINGS_EVERY_S, MINE_EVERY_S, Account, Mine, leaving, reward_day
 from .sink import Chunk, GitHubStore, LocalStore, Spool, iso
 from .small import SmallChunk
 from .spots import PAST_EVERY_S, WINDOWS, Past, levels_of, new_order, pair_of, rows as spot_rows
@@ -715,7 +715,7 @@ class Runner:
             self.mine.sample(now, fresh=age is not None and age < 60.0)
             if now - self.mine.paid_at > EARNINGS_EVERY_S:
                 try:
-                    paid = await asyncio.to_thread(acct.earnings, utc_day(now - 14 * 86400))
+                    paid = await asyncio.to_thread(acct.earnings, reward_day(now - 14 * 86400))
                     self.mine.take_earnings(paid, time.time())
                 except Exception as e:  # noqa: BLE001 — tried again next pass, but not at once
                     self.mine.paid_at = now - EARNINGS_EVERY_S + 300

@@ -255,8 +255,17 @@ class Saving(unittest.TestCase):
             self.assertAlmostEqual(a["hours"], b["hours"], places=2)
             self.assertEqual({x["s"]: round(x["est"], 4) for x in a["markets"]}, {x["s"]: round(x["est"], 4) for x in b["markets"]})
         self.assertLess(len(new.hours), 0.4 * len(m.hours))           # today and yesterday by the hour, the rest by the day
+        self.assertEqual({k: v for k, v in new.covered.items() if float(k) < mine.midnight(NOW) - 2 * 86400}.keys(),
+                         {str(mine.midnight(float(k))) for k in new.covered if float(k) < mine.midnight(NOW) - 2 * 86400})
         self.assertEqual({k: v for k, v in new.hours.items() if float(k.split("|")[1]) >= NOW - 86400},
                          {k: round(v, 6) for k, v in m.hours.items() if float(k.split("|")[1]) >= NOW - 86400})
+
+    def test_old_payouts_stay_out_of_the_state_and_are_in_the_first_file(self):
+        m = tracker()
+        m.paid = {f"2026-{month:02d}-{d:02d}|m-{k}": {"usd": 0.5, "status": "PAID"} for month in (8, 9, 12) for d in range(1, 21) for k in range(40)}
+        kept = json.loads(private.state_file(m, NOW, "b"))["state"]["paid"]
+        self.assertEqual((min(kept)[:10], len(kept)), ("2026-12-01", 800))
+        self.assertEqual(len(json.loads(gzip.decompress(private.Hours().file(m, NOW, "b")[1]))["paid"]), 2400)
 
     def test_no_state_or_one_that_is_not_in_order(self):
         gh = GitHub()

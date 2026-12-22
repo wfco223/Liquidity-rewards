@@ -40,6 +40,7 @@ import re
 import time
 
 from . import fills
+from .mine import DAYS_KEEP, midnight, reward_day
 from .refill import MAX_FILE_BYTES
 from .sink import GitHubStore, iso, stamp
 
@@ -291,21 +292,26 @@ def small_json(x) -> bytes:
 
 
 def by_day(hours: dict[str, float], before: float) -> dict[str, float]:
-    """The hours before `before` added up to one number a day, at the first
-    hour of it: the page shows them by the day, and this file is written
-    again each hour. (Each hour alone is in the files of `Hours`.)"""
+    """The hours before `before` added up to one number a reward day, at the
+    first hour of it: the page shows them by the day, and this file is
+    written again each hour. (Each hour alone is in the files of `Hours`.)"""
     out: dict[str, float] = {}
+    first: dict[int, int] = {}
     for key, v in hours.items():
         head, sep, hour = key.rpartition("|")
         at = int(float(hour))
-        key = f"{head}{sep}{at if at >= before else at // 86400 * 86400}"
-        out[key] = out.get(key, 0.0) + v
+        if at < before:
+            at = first[at] if at in first else first.setdefault(at, midnight(at))
+        out[f"{head}{sep}{at}"] = out.get(f"{head}{sep}{at}", 0.0) + v
     return out
 
 
 def state_file(mine, now: float, boot: str) -> bytes:
-    state, yesterday = mine.state(), (now // 86400 - 1) * 86400
-    state = {**state, "hours": by_day(state["hours"], yesterday), "covered": by_day(state["covered"], yesterday)}
+    """The payouts older than the page's own days stay out: the exchange
+    gives all of them (13,000 rows) again at the first read after a start."""
+    state, yesterday, oldest = mine.state(), midnight(midnight(now) - 1), reward_day(now - DAYS_KEEP * 86400)
+    state = {**state, "hours": by_day(state["hours"], yesterday), "covered": by_day(state["covered"], yesterday),
+             "paid": {k: v for k, v in state["paid"].items() if k[:10] >= oldest}}
     return small_json({"v": VERSION, "at_ms": int(now * 1000), "boot": boot, "state": short(state)})
 
 
