@@ -1,8 +1,8 @@
 {
- "written": "2026-12-22T22:15:01Z",
+ "written": "2026-12-22T22:30:01Z",
  "boot": "6b2aeefb",
  "started": "2026-12-22T21:43:23Z",
- "uptime_hours": 0.53,
+ "uptime_hours": 0.78,
  "read_only": true,
  "markets": {
   "listed": 162,
@@ -29,37 +29,81 @@
   }
  },
  "counts": {
-  "frames": 19775,
-  "books_same": 441,
+  "frames": 29919,
+  "books_same": 742,
   "books_full": 162,
-  "books_changed": 19160,
-  "trades": 12,
+  "books_changed": 28920,
+  "trades": 95,
   "unknown": 0,
   "refused": 0,
   "bad": 0
  },
- "lines": 19945,
- "files_cut": 3,
- "last_frame_age_s": 0.1,
+ "lines": 30009,
+ "files_cut": 4,
+ "last_frame_age_s": 0.2,
  "lag_ms": {
   "samples": 5000,
-  "p50": 120.3,
-  "p95": 181.7
+  "p50": 116.9,
+  "p95": 167.2
  },
  "trade_check": {
-  "markets_with_trades": 4,
-  "agree": 3,
-  "differ": 1,
+  "markets_with_trades": 30,
+  "agree": 2,
+  "differ": 28,
   "differ_sample": {
+   "enwc-uspres-nom-dem-2028-gavnew": [
+    "600.72",
+    "0.00"
+   ],
+   "enwc-uspres-nom-dem-2028-jonoss": [
+    "20.65",
+    "499502.65"
+   ],
+   "enwc-uspres-nom-dem-2028-jossha": [
+    "1164.21",
+    "91028.21"
+   ],
+   "enwc-uspres-nom-dem-2028-markel": [
+    "1183.13",
+    "0.00"
+   ],
+   "enwc-uspres-nom-dem-2028-wesmoo": [
+    "22.83",
+    "0.0"
+   ],
+   "enwc-uspres-nom-rep-2028-gleyou": [
+    "40.04",
+    "0.00"
+   ],
+   "enwc-uspres-nom-rep-2028-jdvan": [
+    "6.72",
+    "136228.72"
+   ],
+   "enwc-uspres-nom-rep-2028-tedcru": [
+    "202",
+    "0.00"
+   ],
    "enwc-uspres-nom-rep-2028-thomas": [
     "93.8",
+    "0.00"
+   ],
+   "ewc-usp-2028-11-07-andbes": [
+    "67.04",
+    "44.26"
+   ],
+   "ewc-usp-2028-11-07-gavnew": [
+    "104.94",
+    "0.00"
+   ],
+   "ewc-usp-2028-11-07-jbpri": [
+    "2341.00",
     "0.00"
    ]
   }
  },
  "rest_check": {
-  "reads": 124,
-  "same_version_equal": 120,
+  "reads": 183,
+  "same_version_equal": 172,
   "same_version_differ": 0,
   "errors": 0,
   "http_429": 0,
@@ -67,14 +111,14 @@
  },
  "files": {
   "store": "wfco223/Liquidity-rewards branch recorder-data",
-  "files_uploaded": 4,
-  "bytes_uploaded": 601846,
+  "files_uploaded": 5,
+  "bytes_uploaded": 898479,
   "files_waiting": 0,
   "bytes_waiting": 0,
   "files_lost": 0,
   "lost_sample": [],
-  "last_file": "rec/2026-12-22/20261222T220000Z-6b2aeefb-00002.jsonl.gz",
-  "last_file_ms": 1797977701531,
+  "last_file": "rec/2026-12-22/20261222T221500Z-6b2aeefb-00003.jsonl.gz",
+  "last_file_ms": 1797978601423,
   "last_error": ""
  },
  "reward_list": {
