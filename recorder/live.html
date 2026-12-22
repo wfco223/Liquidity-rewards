@@ -176,7 +176,7 @@
     <p class="delta" id="fdelta" hidden></p>
     <p class="sub" id="flead">Waiting for the first read of your orders.</p>
     <div id="fbox"></div>
-    <footer id="ffoot" hidden>These are estimates from the order book now. "Fills cost" is what orders like this one lose when they fill. A button shows you the exact order first. Nothing goes out before your second tap.</footer>
+    <footer id="ffoot" hidden>Each button is the way with the least risk. These are estimates from the order book now. "Fills cost" is what orders like this one lose when they fill. A button shows you the exact order first. Nothing goes out before your second tap.</footer>
   </section>
 
   <section id="tab-rest" hidden>
@@ -893,16 +893,17 @@
       top.appendChild(el('span', 'pct', 'now'));
       c.appendChild(top);
       var l3 = el('div', 'l3');
-      l3.appendChild(el('span', 'tag ' + (r.pays ? 'ok' : 'warn'), r.cancel_ms ? 'Cancel sent' : r.pays ? 'Earns' : r.price > 0 ? 'Earns nothing' : 'Not scored'));
-      l3.appendChild(document.createTextNode(' ' + (r.cancel_ms ? 'at ' + clock(r.cancel_ms) + '. The exchange still lists this order · ' : r.pays ? '' : r.why + ' · ')
+      l3.appendChild(el('span', 'tag ' + (r.pays ? 'ok' : 'warn'), r.cancel_ms ? 'Cancel sent' : r.pays ? (r.holds ? 'Holds the side' : 'Earns') : r.price > 0 ? 'Earns nothing' : 'Not scored'));
+      l3.appendChild(document.createTextNode(' ' + (r.cancel_ms ? 'at ' + clock(r.cancel_ms) + '. The exchange still lists this order · ' : r.pays && !r.holds ? '' : r.why + ' · ')
         + 'seen for ' + dur((d.now_ms - r.first_ms) / 1000)));
       c.appendChild(l3);
-      c.appendChild(el('div', 'l3', 'Measured: ' + fine(r.earned, 6) + ' in ' + dur(r.life_s)
+      // an order far behind the best price is not there to earn: it brings its side to the Target Size
+      if (!r.holds) c.appendChild(el('div', 'l3', 'Measured: ' + fine(r.earned, 6) + ' in ' + dur(r.life_s)
         + (r.avg_day == null ? '' : ' = ' + fine(r.avg_day, 4) + ' a day on average') + ' · earned in ' + (r.life_s ? Math.round(100 * r.paid_s / r.life_s) : 0) + '% of the time'));
       var pr = r.pred || {}, pb = [];
       if (pr['1h'] != null) pb.push(fine(pr['1h'], 4) + ' from the hour before');
       if (pr['6h'] != null) pb.push(fine(pr['6h'], 4) + ' from the ' + (pr['6h_min'] >= 330 ? '6 hours' : Math.round(pr['6h_min']) + ' min') + ' before');
-      c.appendChild(el('div', 'l3', 'Predicted a day: ' + (pb.length ? pb.join(' · ') : 'none')
+      if (!r.holds) c.appendChild(el('div', 'l3', 'Predicted a day: ' + (pb.length ? pb.join(' · ') : 'none')
         + (r.found ? ' (the order was there before the server started, so there is no "before")' : '')));
       if (r.exit_price != null) {
         c.appendChild(el('div', 'l3', 'If filled: exit order at ' + pc(r.exit_price) + (r.exit_pays ? ' earns ' + fine(r.exit_est_day, 4) + ' a day' : ' earns nothing now')

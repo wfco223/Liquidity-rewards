@@ -205,6 +205,16 @@ class Review(Tap):
         self.near.reward = None
         self.assertEqual(len(self.review()["lines"]), 1)
 
+    def test_an_order_that_only_fills_a_side_up_says_so(self):
+        """The extra shares of the Recommended tab (owner, 2026-12-22): they rest far from the midpoint, where they only have to count."""
+        self.near.reward = {"program": True, "now": 1e-15, "why": "", "avg": 0.0, "min": 360.0, "holds": True, "rare": True, "target": 500.0}
+        d = self.review(OH, "bid", "28", "156")
+        self.assertIn("It is far behind the best price, so it almost never fills, and it earns almost nothing itself. Its shares count for the 500 "
+                      "that the bid side must have.", d["lines"])
+        self.assertFalse([x for x in d["lines"] + d["notes"] if "Reward estimate" in x or "earns nothing now" in x])
+        self.near.reward["rare"] = False                        # a 1-cent market: three steps behind, it fills now and then
+        self.assertIn("so it seldom fills", " ".join(self.review(OH, "bid", "28", "156")["lines"]))
+
     def test_a_fill_moments_ago_is_pointed_out(self):
         self.near.ago = 20.0
         self.assertIn("An order of yours here filled or left 20 seconds ago. The exchange can be late with your position.",

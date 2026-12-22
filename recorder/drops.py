@@ -19,11 +19,10 @@ reward program says why, and the sums of the other tabs say what helps:
             side: on 2026-12-22 at 9:30 AM his ask in Virginia stopped
             because the bids were 13.5 shares short;
     move    his price is behind the best one, or farther from the midpoint
-            than the Max Spread: the same shares at the best price, or one
-            step in front of it;
+            than the Max Spread: the same shares at a better price;
     more    other people came in at his price, and the reward for the side
-            stays the same: the same shares one more time;
-    again   his order is gone: the same shares at the best price;
+            stays the same: more shares there;
+    again   his order is gone: the same shares again;
     exit    his order filled, and no order takes the shares out yet: the
             best way out of the Shares tab.
 
@@ -34,20 +33,43 @@ with the order: leave it while it earns more than its fills cost; wait
 where nobody is paid now, but the market paid half of the last six hours
 or more; else cancel it, because an order that earns nothing can still
 fill.
+
+THE LEAST RISK (owner, the same day: "wouldn't it be smarter to put the
+extra shares far away from the midpoint so they are less likely to get
+snatched up. In general the fixes should be done in a way that adds the
+least amount of risk"). The risk of an order is what its fills cost, and
+that depends on its place in the line (value.PLACE):
+
+    fill    the shares only have to COUNT, so they rest near the limit of
+            the Max Spread, SAFE inside it. There they earn nothing and
+            almost never fill; at the best price they would earn too, and
+            be the first to go. In the recorded books an order SAFE inside
+            the limit still counted 97.8% of the next 24 hours, one at the
+            limit 95.1%, and nearer to the best price was hardly better;
+    move, more, again
+            of the ways that bring back what it earned before, or else at
+            least HALF of the most that can be had, the one whose fills
+            cost least. For more shares: the fewest that do it.
 """
 
 from __future__ import annotations
 
 import math
 
-from .shares import BETTER_DAY, resting, sure, without
-from .spots import EPS, in_band, levels_of, own_estimates
+from .shares import BETTER_DAY, without
+from .spots import EPS, FAR_W, in_band, levels_of, own_estimates
+from .value import place
 from .words import cents, count, usd
 
 MIN_DAY = 0.05                # a side that earns this much less has a row, in dollars a day
 FULL = 0.8                    # at this part of what it earned before, it earns again
 IDLE_S = 60.0                 # an order that earns nothing for this long has stopped
 SPARE = 0.1
+SAFE = 0.005                  # extra shares rest this far inside the limit, in dollars: the midpoint moves
+HALF = 0.5
+RARE = 0.05                   # an order that fills less often than this part of one at the best price "almost never" fills
+STEPS = 12                    # how far behind the best price a place is looked for, in price steps
+SIZES = 20                    # more shares are tried in this many parts of the order that he has
 COMES_BACK = 0.5
 CLOSING = ("SELL_LONG", "SELL_SHORT")      # an order that takes shares out: its fill is no cost, and it is not cancelled
 OTHER = {"bid": "ask", "ask": "bid"}
@@ -86,53 +108,113 @@ def earns_with(m: dict, add: list[dict], off: tuple = ()) -> tuple[float, list[d
     return sum(e["est_day"] for e in got), got[len(his):]
 
 
-def offer(m: dict, add: list[dict], off: tuple = (), less: float = 0.0) -> dict:
-    """These orders as a proposal: dollars a day more, what their fills
-    cost a day, and the money they take. `less`: what the reward of the
-    new order was lower over the last six hours than it is now, so that
-    `gain` is the smaller of the two, and `now` is by the book now."""
-    total, _new = earns_with(m, add, off)
+def best_of(m: dict, side: str, off: tuple = ()) -> float | None:
+    """The best price of one side, his orders `off` taken away."""
+    levels = levels_of(without(m["bids" if side == "bid" else "asks"], [o for o in off if o["side"] == side], m["tick"]), side == "bid")
+    return levels[0][0] if levels else None
+
+
+def fills_cost(m: dict, o: dict, best: float | None) -> float:
+    """What the fills of this order cost a day, at its place in the line."""
+    behind = 0.0 if best is None else best - o["price"] if o["side"] == "bid" else o["price"] - best
+    return (m["fills_day"](o["side"], o["price"]) * place(m["tick"], behind)
+            * m["fill_cost"](o["side"], o["price"], o["qty"]))
+
+
+def offer(m: dict, add: list[dict], off: tuple = ()) -> dict:
+    """These orders as a proposal, in the place of his orders `off`:
+    dollars a day more by the book now, what their fills cost a day more,
+    and the money that they take."""
+    total, new = earns_with(m, add, off)
     more = total - sum(o["est_day"] for o in m["his"])
-    return {"add": add, "gain": more - less, "now": more,
-            "risk": sum(m["fills_day"](o["side"], o["price"]) * m["fill_cost"](o["side"], o["price"], o["qty"]) for o in add),
+    best = {o["side"]: best_of(m, o["side"], off) for o in add}
+    return {"add": add, "off": off, "gain": more, "now": more, "est": sum(e["est_day"] for e in new),
+            "risk": sum(fills_cost(m, o, best[o["side"]]) for o in add) - sum(fills_cost(m, o, best_of(m, o["side"])) for o in off),
+            "rare": all(best[o["side"]] is not None and place(m["tick"], abs(o["price"] - best[o["side"]])) <= RARE for o in add),
             "money": sum(o["qty"] * (o["price"] if o["side"] == "bid" else 1.0 - o["price"]) for o in add)}
 
 
-def fill_up(m: dict, v: dict, sides) -> dict | None:
+def far_price(m: dict, v: dict, side: str) -> float:
+    """Where shares count for the Target Size and are the last to be taken:
+    SAFE inside the limit of the Max Spread, and never in front of the best
+    price."""
+    tick, edge = m["tick"], max((m["term"].get("max_spread") or 1.0) - SAFE, SAFE)
+    if side == "bid":
+        return round(min(max(math.ceil((v["mid"] - edge) / tick - EPS), 1) * tick, v["best"][side]), 4)
+    return round(max(min(math.floor((v["mid"] + edge) / tick + EPS), round(1.0 / tick) - 1) * tick, v["best"][side]), 4)
+
+
+def fill_up(m: dict, v: dict, sides, far: bool = True) -> dict | None:
     """An order on each of these sides that brings it to the Target Size
-    and SPARE of it more, at the best price there. None where the best
-    price itself is outside the Max Spread."""
-    limit, add = m["term"].get("max_spread") or 0.0, []
+    and SPARE of it more, near the limit (`far`) or at the best price. An
+    order of his that was put there for this, and that the midpoint has
+    left outside the limit, moves instead. None where the best price itself
+    is outside the limit."""
+    limit, add, off = m["term"].get("max_spread") or 0.0, [], []
     for side in sides:
         price = v["best"][side]
         if limit and abs(price - v["mid"]) > limit + EPS:
             return None
-        add.append({"side": side, "price": price,
-                    "qty": float(math.ceil((1.0 + SPARE) * m["term"]["target"] - v["have"][side] - EPS))})
-    return offer(m, add)
+        price = far_price(m, v, side) if far else price
+        lost = [o for o in m["his"] if o["side"] == side and o.get("holds") and limit and abs(o["price"] - v["mid"]) > limit + EPS
+                and o["qty"] >= v["short"].get(side, 0.0) - EPS]
+        old = min(lost, key=lambda o: o["qty"], default=None)
+        if old:
+            off.append(old)
+        add.append({"side": side, "price": price, "old": old,
+                    "qty": old["qty"] if old else float(math.ceil((1.0 + SPARE) * m["term"]["target"] - v["have"][side] - EPS))})
+    return offer(m, add, tuple(off))
 
 
-def rest_at(m: dict, side: str, qty: float, old: dict | None = None) -> dict | None:
-    """`qty` shares of his at the best price of this side, or one step in
-    front of it (shares.resting), in the place of `old`. None where nobody
-    else rests on the side, or `old` has the best price already."""
-    off = (old,) if old else ()
-    his = [o for o in m["his"] if not old or o["id"] != old["id"]]
-    bids, asks = (without(m[k], [o for o in off if o["side"] == s], m["tick"]) for k, s in (("bids", "bid"), ("asks", "ask")))
-    if not (bids if side == "bid" else asks):
+def places(m: dict, side: str, qty: float, old: dict | None = None) -> list[dict]:
+    """`qty` shares of his, in the place of `old`, at each price where they
+    earn: one step in front of the best price, the best price, and the
+    steps behind it. The reward of each is the lower of the book now and
+    the last six hours. None where nobody else rests on the side."""
+    off, tick, sign = (old,) if old else (), m["tick"], 1 if side == "bid" else -1
+    best, other, out = best_of(m, side, off), best_of(m, OTHER[side], off), []
+    for k in range(-1, STEPS):
+        if best is None or k > 0 and m["term"]["df"] ** k < FAR_W:
+            break
+        p = round(best - sign * k * tick, 4)
+        if not tick - EPS <= p <= 1.0 - tick + EPS or other is not None and (p - other) * sign >= -EPS or old and abs(p - old["price"]) < tick / 2:
+            continue
+        got = offer(m, [{"side": side, "price": p, "qty": qty}], off)
+        if got["gain"] >= BETTER_DAY:                 # else the six hours cannot make it better
+            avg = m["average"](side, p, qty)
+            got["gain"] -= 0.0 if avg is None else max(got["est"] - avg, 0.0)
+        out.append({**got, "front": k < 0})
+    return out
+
+
+def more_there(m: dict, o: dict, lost: float) -> dict:
+    """More shares at the price of his order: the fewest that bring back
+    `lost` dollars a day, and the same shares again at the most."""
+    got = {}
+    for i in range(1, SIZES + 1):
+        qty = min(float(math.ceil(o["qty"] * i / SIZES - EPS)), max(o["qty"], 1.0))
+        got = offer(m, [{"side": o["side"], "price": o["price"], "qty": qty}])
+        if got["gain"] >= lost and helps(got):
+            break
+    return got
+
+
+def least(ways: list[dict], lost: float, free_usd: float | None) -> dict | None:
+    """Of the ways that are worth a tap, the one with the least risk: of
+    those that bring back `lost` dollars a day, or at least HALF of the
+    most that can be had."""
+    ways = [w for w in ways if helps(w, free_usd)]
+    if not ways:
         return None
-    way = resting(bids, asks, m["tick"], m["term"], his, side, qty, m["fills_day"], m["average"])
-    if way is None or old and (way["price"] - old["price"] if side == "bid" else old["price"] - way["price"]) < m["tick"] / 2:
-        return None
-    got = offer(m, [{"side": side, "price": way["price"], "qty": qty}], off, way["est_day"] - sure(way))
-    if old and now_of(m)["best"][side] is not None and abs(old["price"] - now_of(m)["best"][side]) < m["tick"] / 2:
-        got["risk"] -= m["fills_day"](side, old["price"]) * m["fill_cost"](side, old["price"], qty)      # it can fill now too
-    return {**got, "front": way["front"], "est": sure(way)}
+    enough = HALF * max(w["gain"] for w in ways)
+    enough = min(enough, lost) if lost >= MIN_DAY else enough
+    return min((w for w in ways if w["gain"] >= enough - EPS), key=lambda w: (round(w["risk"], 4), -w["gain"]))
 
 
 def helps(got: dict | None, free_usd: float | None = None) -> bool:
-    """Is it worth a tap? More a day after its fills, and he has the money."""
-    return (got is not None and got["gain"] - got["risk"] >= BETTER_DAY
+    """Is it worth a tap? More a day, also after its fills, and he has the
+    money."""
+    return (got is not None and got["gain"] - max(got["risk"], 0.0) >= BETTER_DAY
             and (free_usd is None or got["money"] <= free_usd + 0.005))
 
 
@@ -160,14 +242,22 @@ def end_words(o: dict, part: tuple | None, price: bool = False) -> tuple[str, st
 
 def place_step(o: dict, got: dict, title: str) -> dict:
     sub = f"{usd(o['qty'] * (o['price'] if o['side'] == 'bid' else 1.0 - o['price']))} · " if o.get("new", True) else ""
-    sub += f"about {usd(got['gain'])} a day more" + (f" · fills cost about {usd(got['risk'])} a day" if got["risk"] >= 0.01 else "")
+    sub += f"about {usd(got['gain'])} a day more"
+    sub += (" · almost never fills" if got["rare"] else
+            f" · fills cost about {usd(got['risk'])} a day{'' if o.get('new', True) else ' more'}" if got["risk"] >= 0.01 else "")
     # the review has the reward of the new order alone, as an average: this line has what the book now says for all of his
     also = f"By the order book now, your orders here earn about {usd(got['now'])} a day more in total with it."
     return {"do": "place", "side": o["side"], "price": o["price"], "qty": o["qty"], "title": title, "sub": sub, "also": also}
 
 
 def fill_steps(got: dict) -> list[dict]:
-    out = [place_step(o, got, f"Rest {AN[o['side']]}: {count(o['qty'])} at {cents(o['price'])}") for o in got["add"]]
+    out = []
+    for o in got["add"]:
+        if o["old"]:                                  # his own order that held the side, and the midpoint moved away from it
+            out.append({**place_step({**o, "new": False}, got, f"Move your {o['side']} for {count(o['qty'])} to {cents(o['price'])}"),
+                        "do": "move", "id": o["old"]["id"]})
+        else:
+            out.append(place_step(o, got, f"Rest {AN[o['side']]}: {count(o['qty'])} at {cents(o['price'])}"))
     if len(out) > 1:                                  # the reward comes only when both rest
         out[0]["sub"] = out[0]["sub"].split(" · ")[0] + " · both orders are necessary"
         for step in out:
@@ -204,8 +294,9 @@ def steps_behind(price: float, best: float, tick: float) -> int:
     return round(abs(best - price) / tick)
 
 
-def stopped(m: dict, o: dict, part: tuple | None, free_usd: float | None) -> dict:
-    """An order of his that earns nothing now."""
+def stopped(m: dict, o: dict, lost: float, part: tuple | None, free_usd: float | None) -> dict:
+    """An order of his that earns nothing now. `lost`: the dollars a day
+    that its side must earn more, so that it is no drop any more."""
     side = o["side"]
     if m["term"] is None:
         say, cancel = end_words(o, None)
@@ -218,9 +309,11 @@ def stopped(m: dict, o: dict, part: tuple | None, free_usd: float | None) -> dic
     limit = term.get("max_spread") or 0.0
     far = limit > 0 and abs(o["price"] - v["mid"]) > limit + EPS
     if v["short"] and not far:
-        why, got = short_words(m, v), fill_up(m, v, sorted(v["short"], reverse=True))
-        if helps(got, free_usd):
-            return {"why": why, "fix": fill_steps(got), "gain": got["gain"], "risk": got["risk"]}
+        why, sides = short_words(m, v), sorted(v["short"], reverse=True)
+        got, near = fill_up(m, v, sides), fill_up(m, v, sides, far=False)
+        for one in (got, near):                       # the one near the limit first: it almost never fills
+            if helps(one, free_usd):
+                return {"why": why, "fix": fill_steps(one), "gain": one["gain"], "risk": one["risk"]}
         if got is None:
             say = apart_words(v)
         else:
@@ -237,23 +330,25 @@ def stopped(m: dict, o: dict, part: tuple | None, free_usd: float | None) -> dic
     else:
         why = (f"The best {side} is {cents(v['best'][side])} now. Yours is {steps_behind(o['price'], v['best'][side], m['tick'])} steps behind it, "
                f"and the orders in front of you take all of the reward.")
-    return {"why": why, **moved(m, o, free_usd)}
+    return {"why": why, **moved(m, o, lost, free_usd)}
 
 
-def moved(m: dict, o: dict, free_usd: float | None) -> dict:
+def moved(m: dict, o: dict, lost: float, free_usd: float | None) -> dict:
     """The same shares at a better price, or why that does not pay."""
     if o.get("intent") in CLOSING:                    # the Shares tab has the sums for shares that he sells
         return {"say": "It still offers your shares. The Shares tab shows the best price for it now.", "shares": True}
-    got = rest_at(m, o["side"], o["qty"], o)
-    if helps(got, free_usd):
+    ways = places(m, o["side"], o["qty"], o)
+    got = least(ways, lost, free_usd)
+    if got:
         return {"fix": [move_step(o, got)], "gain": got["gain"], "risk": got["risk"]}
+    got = least(ways, lost, None) or max(ways, key=lambda w: w["gain"], default=None)
     if helps(got):                                    # only the money is missing: the new order goes in before the old one comes off
         return {"say": f"At {cents(got['add'][0]['price'])} it would earn about {usd(got['gain'])} a day more. The new order goes first, "
                        f"so a move takes {usd(got['money'])}, and you have {usd(free_usd)} free. Cancel it, then place it there.", "cancel": o["id"]}
     say = ""
     if got is not None:
         p, more = got["add"][0]["price"], got["gain"]
-        say = (f"At {cents(p)} it would earn about {usd(more)} a day more, and fills there cost about {usd(got['risk'])} a day. "
+        say = (f"At {cents(p)} it would earn about {usd(more)} a day more, and its fills would cost about {usd(max(got['risk'], 0.0))} a day more. "
                if more >= 0.005 else f"At {cents(p)} it would earn nothing more. ")
     if o["est_day"] > 0:
         return {"say": say + "It still earns. Leave it."}
@@ -264,29 +359,29 @@ def moved(m: dict, o: dict, free_usd: float | None) -> dict:
 def keep_words(m: dict, o: dict) -> dict:
     """An order that still earns, and nothing brings back what it lost:
     does it still earn more than its fills cost?"""
-    best = now_of(m)["best"][o["side"]]
-    cost = m["fills_day"](o["side"], o["price"]) * m["fill_cost"](o["side"], o["price"], o["qty"])
-    if o.get("intent") in CLOSING or abs(o["price"] - best) > m["tick"] / 2 or cost - o["est_day"] < BETTER_DAY:
-        return {"say": "The order still earns. Leave it."}      # behind the best price it hardly fills
+    cost = fills_cost(m, o, now_of(m)["best"][o["side"]])
+    if o.get("intent") in CLOSING or cost - o["est_day"] < BETTER_DAY:
+        return {"say": "The order still earns. Leave it."}
     return {"say": f"Your order earns {usd(o['est_day'])} a day now, and its fills cost about {usd(cost)} a day. "
                    "Cancel it, if you do not want the shares.", "cancel": o["id"]}
 
 
 def again_words(got: dict, free_usd: float | None) -> str:
-    """Why the same shares one more time do not pay."""
+    """Why more shares at the same price do not pay."""
+    n = f"{count(got['add'][0]['qty'])} more shares"
     if free_usd is not None and got["money"] > free_usd + 0.005 and helps(got):
-        return f"The same shares again take {usd(got['money'])}, and you have {usd(free_usd)} free. "
+        return f"{n} take {usd(got['money'])}, and you have {usd(free_usd)} free. "
     if got["gain"] < 0.005:
-        return "The same shares again would earn nothing more. "
+        return f"{n} would earn nothing more. "
     if got["risk"] < 0.01:
-        return f"The same shares again would earn only about {usd(got['gain'])} a day more. "
-    return f"The same shares again would earn about {usd(got['gain'])} a day more, and their fills cost about {usd(got['risk'])} a day. "
+        return f"{n} would earn only about {usd(got['gain'])} a day more. "
+    return f"{n} would earn about {usd(got['gain'])} a day more, and their fills cost about {usd(got['risk'])} a day. "
 
 
 def lower(m: dict, o: dict, was: float, now: float, pool_then: float | None, then: tuple | None, filled: float,
           free_usd: float | None) -> dict:
     """An order of his that still earns, but less than before."""
-    term, side = m["term"], o["side"]
+    term, side, lost = m["term"], o["side"], FULL * was - now
     v, pool = now_of(m), term.get("side_pool") or 0.0
     if pool_then and pool < 0.97 * pool_then:
         kept = keep_words(m, o)
@@ -300,17 +395,16 @@ def lower(m: dict, o: dict, was: float, now: float, pool_then: float | None, the
     k_then = steps_behind(o["price"], levels[0][0], m["tick"]) if levels else None
     if k > (k_then or 0):
         return {"why": f"The best {side} is {cents(v['best'][side])} now. Yours is {k} {'step' if k == 1 else 'steps'} behind it, "
-                       f"and each step makes your part smaller (×{term['df']:g}).", **moved(m, o, free_usd)}
+                       f"and each step makes your part smaller (×{term['df']:g}).", **moved(m, o, lost, free_usd)}
     out = {"why": f"Other people rest more here. Your part of the {side} side was {percent(min(was / (pool_then or pool or 1.0), 1.0))}. "
                   f"It is {percent(now / (pool or 1.0))} now."}
     same = "The reward for the side stays the same, so each person gets less. "
     if o.get("intent") in CLOSING:
         return {**out, "say": same + "You cannot change that. The order still earns. Leave it."}
-    more = offer(m, [{"side": side, "price": o["price"], "qty": o["qty"]}]) if k == 0 else None
-    ways = [(step, got) for step, got in ((move_step, rest_at(m, side, o["qty"], o)), (more_step, more)) if helps(got, free_usd)]
-    if ways:
-        step, got = max(ways, key=lambda w: w[1]["gain"] - w[1]["risk"])
-        return {**out, "fix": [step(o, got)], "gain": got["gain"], "risk": got["risk"]}
+    more = more_there(m, o, lost) if k == 0 else None
+    got = least([*places(m, side, o["qty"], o), *([more] if more else [])], lost, free_usd)
+    if got:
+        return {**out, "fix": [(more_step if got is more else move_step)(o, got)], "gain": got["gain"], "risk": got["risk"]}
     kept = keep_words(m, o)
     tried = "" if kept.get("cancel") else again_words(more, free_usd) if more else "You cannot change that. "
     return {**out, **kept, "say": same + tried + kept["say"]}
@@ -326,9 +420,10 @@ def back(m: dict, o: dict, now: float, hour: tuple | None, free_usd: float | Non
     side = min(thin, key=v["have"].get)
     why = (f"It earns now, but this market paid only {percent(hour[0])} of the last {span_words(hour[1])}: the {side} side has {count(v['have'][side])} shares and must have "
            f"{count(target)}, so a small change stops it.")
-    got = fill_up(m, v, thin)
-    if got is not None:
-        lost = (1.0 - hour[0]) * now                  # while the market does not pay
+    lost = (1.0 - hour[0]) * now                      # while the market does not pay
+    for got in (fill_up(m, v, thin), fill_up(m, v, thin, far=False)):
+        if got is None:
+            break
         got["gain"] += lost
         if helps(got, free_usd):
             steps = fill_steps(got)
@@ -338,7 +433,7 @@ def back(m: dict, o: dict, now: float, hour: tuple | None, free_usd: float | Non
     return {"why": why, "say": "A larger order there would cost more than it brings."}
 
 
-def gone(m: dict, side: str, left: dict, own: dict | None, free_usd: float | None) -> dict:
+def gone(m: dict, side: str, was: float, left: dict, own: dict | None, free_usd: float | None) -> dict:
     """No order of his rests on this side any more."""
     out = {"why": "It filled." if left["how"] == "filled" else
            "It left the exchange's list, and the trade record shows no fill of all of it. The exchange removed it, or you cancelled it in the app of the exchange."}
@@ -352,8 +447,8 @@ def gone(m: dict, side: str, left: dict, own: dict | None, free_usd: float | Non
         return {**out, "say": f"Your exit order rests: {o['side']} {count(o['qty'])} at {cents(o['price'])}{there}. There is nothing more to do now."}
     if left["how"] == "filled" and left.get("intent") in CLOSING:
         return {**out, "say": "It took your shares out, so there is nothing to fix."}
-    got = None if m["term"] is None else rest_at(m, side, left["qty"])
-    if helps(got, free_usd):
+    got = None if m["term"] is None else least(places(m, side, left["qty"]), FULL * was, free_usd)
+    if got:
         o = got["add"][0]
         return {**out, "fix": [place_step(o, got, f"Rest it again: {side} {count(o['qty'])} at {cents(o['price'])}")],
                 "gain": got["gain"], "risk": got["risk"]}
@@ -373,9 +468,10 @@ def row(m: dict, side: str, was: float, now_s: float, pool_then: float | None = 
     `own`        the market's row of the Shares tab;
     `six`,`hour` in which part of the last six hours, and of the last hour,
                  the market paid, with the minutes known."""
-    his = [o for o in m["his"] if o["side"] == side]
-    now = sum(o["est_day"] for o in his)
-    lately = sum(o["est_day"] if o.get("lately") is None else o["lately"] for o in his)
+    there = [o for o in m["his"] if o["side"] == side]
+    his = [o for o in there if not o.get("holds")]    # one that only holds the Target Size is not there to earn
+    now = sum(o["est_day"] for o in there)
+    lately = sum(o["est_day"] if o.get("lately") is None else o["lately"] for o in there)
     out = {"side": side, "was": was, "now": now, "gain": 0.0, "risk": 0.0, "fix": [], "say": "", "cancel": "", "since_ms": 0,
            "orders": [{k: o[k] for k in ("id", "side", "price", "qty")} for o in his]}
     if m["term"] is not None:
@@ -386,11 +482,11 @@ def row(m: dict, side: str, was: float, now_s: float, pool_then: float | None = 
         out.update(orders=[{k: left[k] for k in ("id", "side", "price", "qty")}], since_ms=left["left_ms"])
         if left["how"] == "cancelled":
             return {**out, "state": "yours"}
-        return {**out, "state": "gone", **gone(m, side, left, own, free_usd)}
+        return {**out, "state": "gone", **gone(m, side, was, left, own, free_usd)}
     idle = [o for o in his if not o["pays"] and o.get("idle_ms") and now_s - o["idle_ms"] / 1000.0 >= IDLE_S]
     if idle:
         o = max(idle, key=lambda o: o["qty"])
-        return {**out, "state": "stopped", "since_ms": o["idle_ms"], "order": o["id"], **stopped(m, o, six(), free_usd)}
+        return {**out, "state": "stopped", "since_ms": o["idle_ms"], "order": o["id"], **stopped(m, o, FULL * was - now, six(), free_usd)}
     if m["term"] is None or not all(o["pays"] for o in his):
         return None                                   # not known, or only just stopped
     o = max(his, key=lambda o: o["qty"])

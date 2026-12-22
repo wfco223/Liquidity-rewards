@@ -20,6 +20,9 @@ READ-ONLY arithmetic: nothing here places, moves or cancels anything.
                  fills of 2026 as the first guess.
   tie-up         the owner's own cost of capital from September, 0.5% a
                  day of the money, for three days.
+  the place      an order behind the best price fills less often, and one
+                 in front of it more often (PLACE). It is what makes a fix
+                 of recorder/drops.py one with little risk.
 
 The numbers come from a small file that recorder/fills.py writes. One is
 shipped with the code (fills.json); a newer one on the data branch takes
@@ -41,6 +44,13 @@ SEEN_MIN_H = 2.0          # with fewer hours of trades known, recent trading is 
 WINDOW_H = 6.0            # "recent": this long
 EVENT_GAP_S = 2.0         # trades this close together are one taker
 STEPS = {"1c": ("cheap", "other"), "0.1c": ("none", "some", "busy", "unknown")}
+# How often an order fills that does not join the best price, as a part of the rate of one that does: (cents behind the
+# best price, that part). Paper orders on 34.5 hours of 2026-12-21 and 22, `python -m recorder.fills FOLDER --behind CENTS`:
+# in the markets with a 0.1-cent step 29.1 fills at the best price, 5.8 at 2 cents behind it, 0.17 at 4 and none at 5, in
+# 288 to 293 days of orders each
+PLACE = {"0.1c": ((0.0, 1.0), (0.1, 0.72), (0.2, 0.68), (0.3, 0.59), (0.5, 0.5), (1.0, 0.37), (2.0, 0.2), (3.0, 0.05), (4.0, 0.01), (5.0, 0.005)),
+         "1c": ((0.0, 1.0), (1.0, 0.42), (2.0, 0.42), (3.0, 0.25), (4.0, 0.1), (5.0, 0.1))}
+FRONT = 2.5               # one step in front of everybody: 5.2 fills against 2.0 on the same sides and times
 HERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fills.json")
 
 
@@ -58,6 +68,19 @@ def kind_of(step: str, money: float, events: int, seen_h: float) -> str:
     if seen_h < SEEN_MIN_H:
         return "unknown"
     return "none" if events <= 0 else "some" if events <= 2 else "busy"
+
+
+def place(tick: float, behind: float) -> float:
+    """How often an order fills that rests `behind` dollars behind the best
+    price (less than 0: in front of it), as a part of one that joins it."""
+    c = behind * 100.0
+    if c < -1e-6:
+        return FRONT
+    row = PLACE[step_of(tick)]
+    for (c0, f0), (c1, f1) in zip(row, row[1:]):
+        if c <= c1:
+            return f0 + (f1 - f0) * max(c - c0, 0.0) / (c1 - c0)
+    return row[-1][1]
 
 
 class Value:

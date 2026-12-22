@@ -57,6 +57,7 @@ import time
 from .notices import EARNED_S, GONE_S, STOPPED_S, WHY, Notices
 from .shares import basis
 from .spots import WINDOWS, if_filled, own_estimates, pair_of
+from .words import count
 
 TRADE_API = "https://api.polymarket.us"
 ORDERS_PATH = "/v1/orders/open"
@@ -84,7 +85,7 @@ FILLS_KEEP, SEEN_KEEP = 300, 3000
 TAPE_KEEP, TAPE_S = 400, 2 * 86400.0      # his trades in one market; and those of a market he has no shares in
 QTY_EPS = 0.005
 # what an order keeps when it leaves the list, and has again when it is back
-GOES_ON = ("first_ms", "earned", "life_s", "paid_s", "pred", "est_at_place", "found", "cancel_ms")
+GOES_ON = ("first_ms", "earned", "life_s", "paid_s", "pred", "est_at_place", "found", "cancel_ms", "holds")
 GAP_MAX_S = 300.0
 EVENTS_KEEP = 300
 DONE_KEEP = 300
@@ -588,7 +589,7 @@ class Mine:
         after STOPPED_S. It goes away by itself when the order earns."""
         ms = int(now * 1000)
         for oid, rec in self.orders.items():
-            if rec["pays"] or leaving(rec, now):
+            if rec["pays"] or rec.get("holds") or leaving(rec, now):
                 rec["idle_ms"] = 0
                 self.notices.drop(oid, "stopped")
             elif not self.ok or rec["why"] not in WHY:
@@ -683,9 +684,16 @@ class Mine:
         got = own_estimates(self.live.books.bids[slug], self.live.books.asks.get(slug) or {},
                             tick, term, recs)
         for rec, g in zip(recs, got):
-            rec.update(est_day=g["est_day"], share=g["share"], pays=g["pays"], why=g["why"], pool=term.get("side_pool") or 0.0)
+            rec.update(est_day=g["est_day"], share=g["share"], pays=g["pays"], why=g["why"], far=g["far"], pool=term.get("side_pool") or 0.0)
             if rec["est_at_place"] is None:
+                # placed far behind the best price: its work is to hold the
+                # Target Size (recorder/drops.py), and it is never "not earning"
+                rec["holds"] = g["far"]
                 self._predict(rec, g["est_day"], tick, term)
+            if rec.get("holds") and g["far"] and g["held"]:
+                size = f"its {count(term['target'])} shares"
+                rec.update(pays=True, why=f"the {rec['side']} side has {size} without it now" if g["spare"]
+                           else f"it keeps the {rec['side']} side at {size}")
 
     def _predict(self, rec: dict, est_now: float, tick: float, term: dict) -> None:
         """PREDICTED (before the fact), written once, at the first sight
@@ -875,7 +883,7 @@ class Mine:
             slug = rec["s"]
             group, name = label(slug)
             row = {**{k: rec[k] for k in ("id", "s", "side", "price", "qty", "intent", "first_ms",
-                                         "pays", "why")},
+                                         "pays", "why")}, "holds": bool(rec.get("holds") and rec.get("far")),
                    "group": group, "name": name, "share": round(rec["share"], 5),
                    "est_day": round(rec["est_day"], 4),
                    "est_at_place": None if rec["est_at_place"] is None else round(rec["est_at_place"], 4),

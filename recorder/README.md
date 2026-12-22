@@ -56,13 +56,30 @@ one tap at a time. A page with no orders opens on "Where to rest".
   filled, the order is gone.
 - **You can fix**: one button, the exact order on it. It fills the short
   side (and a tenth of the target more, so that the next small change does
-  not stop it again), moves the order to the best price or one step in
-  front of it, adds the same shares again, rests a gone order again, or
-  rests the exit order for shares that he now has. It is offered only when
-  all his orders in that market then earn at least 5 cents a day more after
-  the cost of fills ("The expected value"), and when he has the money. For
-  an order that joins or steps in front, the reward is the lower of the
+  not stop it again), moves the order to a better price, adds shares,
+  rests a gone order again, or rests the exit order for shares that he now
+  has. It is offered only when all his orders in that market then earn at
+  least 5 cents a day more after the cost of fills ("The expected value"),
+  and when he has the money. For a new price the reward is the lower of the
   book now and the average of six hours.
+- **The least risk** (owner, the same day, on a button that wanted 156
+  shares at the best price: "wouldn't it be smarter to put the extra shares
+  far away from the midpoint so they are less likely to get snatched up. In
+  general the fixes should be done in a way that adds the least amount of
+  risk"). Shares that only fill a side up have to count, not to earn. They
+  rest half a cent inside the Max Spread, about 4 to 5 cents behind the
+  best price. In the recorded books an order there still counted 97.8% of
+  the next 24 hours (at the limit itself: 95.1%). At the best price is the
+  second choice, for a market where only the new shares would earn. For
+  every other fix, of the ways that bring back what the side earned before
+  (or else at least half of the most that can be had) it is the one whose
+  fills cost least; and of more shares, the fewest that do it. One step in
+  front of everybody is therefore the last choice.
+- An order that was placed far behind the best price (its shares count for
+  less than 3% of those at the best price) is there to hold the Target
+  Size. "My orders" says so, it is never "not earning" on the widget or on
+  this tab, and when the midpoint moves away from it, the fix is to move
+  it.
 - **You cannot fix**: why no order helps, with the numbers, and what to do
   with his order. Leave it, while it earns more than its fills cost. Wait,
   where the market paid half of the last six hours or more. Else cancel it,
@@ -150,6 +167,13 @@ in this order when it opens, and so is the phone widget's "Not in" list.
   fill. The first guess for it is the owner's own fills of 2026 (2.1¢ a
   share for the 2028 candidates, 1.2¢ for the midterm races). No more
   than half of what was paid is counted.
+- The place in the line (`value.PLACE`), for the fixes of the Recommended
+  tab: the paper orders again, at another price. In the markets with a 0.1¢
+  step, in 288 to 293 days of orders each: 29.1 fills at the best price,
+  14.6 at 0.5¢ behind it, 10.9 at 1¢, 5.8 at 2¢, 1.5 at 3¢, 0.17 at 4¢ and
+  none at 5¢. One step in front of everybody: 5.2 against 2.0 on the same
+  sides and times. `python -m recorder.fills FOLDER --behind CENTS`
+  measures one place again.
 - What it was tested on (21 hours of 2026-12-21, five windows of 3 hours,
   the numbers made without the window that is tested, $100 orders): the
   first 20 of the list by reward earned $1.27 a day and lost $1.55 on

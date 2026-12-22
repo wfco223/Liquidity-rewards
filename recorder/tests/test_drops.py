@@ -62,26 +62,76 @@ class Stopped(unittest.TestCase):
         self.assertEqual((r["state"], r["now"], r["was"], r["since_ms"]), ("stopped", 0.0, 1.2, int((NOW - 600) * 1000)))
         self.assertEqual(r["why"], "The bid side has 186.47 shares within 5.5¢ of the midpoint. It must have 200, or nobody is paid here.")
         f, = r["fix"]                                    # 13.53 shares are missing; and a tenth of the target more
-        self.assertEqual((f["do"], f["side"], f["price"], f["qty"], f["title"]), ("place", "bid", .838, 34.0, "Rest a bid: 34 at 83.8¢"))
-        self.assertTrue(f["sub"].startswith("$28.49 · about $1.48 a day more"), f["sub"])
-        self.assertEqual(f["also"], "By the order book now, your orders here earn about $1.48 a day more in total with it.")
+        self.assertEqual((f["do"], f["side"], f["price"], f["qty"], f["title"]), ("place", "bid", .789, 34.0, "Rest a bid: 34 at 78.9¢"))
+        self.assertEqual(f["sub"], "$26.83 · about $1.25 a day more · almost never fills")
+        self.assertEqual(f["also"], "By the order book now, your orders here earn about $1.25 a day more in total with it.")
         self.assertAlmostEqual(after(m, r) - 0.0, r["gain"], places=6)
-        self.assertGreater(after(m, r), 1.2)             # his ask earns again, and the new bid too
+        self.assertGreater(after(m, r), 1.2)             # his ask earns again; the new bid itself earns nothing
+
+    def test_the_extra_shares_rest_where_they_are_the_last_to_go(self):
+        """Owner, 2026-12-22: "put the extra shares far away from the midpoint so they are less likely to get snatched up"."""
+        il = {**VA, "target": 500.0, "df": .5, "side_pool": 2.5}      # Illinois, Democrat, at 11:00 AM that day
+        m = market({"0.937": "160.69", "0.936": "133.54", "0.927": "100", "0.442": "19"}, {"0.938": "2078.18", "0.94": "99"},
+                   [his("bid", .937, 53.36)], il, cost=.028)
+        r = row(m, "bid", was=.05)
+        f, = r["fix"]
+        self.assertEqual((f["title"], f["sub"]), ("Rest a bid: 156 at 88.8¢", "$138.53 · about $0.59 a day more · almost never fills"))
+        near = drops.fill_up(m, drops.now_of(m), ["bid"], far=False)
+        self.assertGreater(near["gain"], r["gain"])      # at the best price they would earn more, and be the first to go
+        self.assertGreater(near["risk"], 50 * r["risk"])
+        v = drops.now_of(m)
+        for side in ("bid", "ask"):                      # on both sides: half a cent inside the 5.5 cents of the limit
+            self.assertAlmostEqual(abs(drops.far_price(m, v, side) - v["mid"]), .05, delta=.001)
+
+    def test_the_far_price_at_the_edges(self):
+        for bids, asks, tick, spread, want in (({"0.03": "9"}, {"0.04": "9"}, .01, .045, (.01, .07)), ({"0.97": "9"}, {"0.98": "9"}, .01, .045, (.94, .99)),
+                                               ({"0.970": "9"}, {"0.980": "9"}, .001, .045, (.935, .999)), ({"0.45": "9"}, {"0.55": "9"}, .01, .055, (.45, .55)),
+                                               ({"0.450": "9"}, {"0.460": "9"}, .001, 0.0, (.001, .999))):
+            m = market(bids, asks, tick=tick, term={**VA, "max_spread": spread})
+            v = drops.now_of(m)
+            got = tuple(drops.far_price(m, v, s) for s in ("bid", "ask"))
+            if spread == .055 and tick == .01:           # the best price itself is near the limit: never in front of it
+                self.assertEqual(got, want)
+            for side, p in zip(("bid", "ask"), got):
+                self.assertTrue(tick - 1e-9 <= p <= 1 - tick + 1e-9, (side, p))
+                self.assertLessEqual(abs(p - v["mid"]), (spread or 1.0) + 1e-9)
+                self.assertTrue(p <= v["best"]["bid"] + 1e-9 if side == "bid" else p >= min(v["best"]["ask"], 1 - tick) - 1e-9)
+            if spread != .055:
+                self.assertEqual(got, want)
+
+    def test_near_the_best_price_only_where_the_far_one_does_not_help(self):
+        bids = {"0.838": "185", "0.738": "160"}
+        m = market(bids, orders=[his(qty=2.0)], asks={"0.839": "400"}, rate=.02)      # his ask earns less than a cent
+        f, = row(m)["fix"]
+        self.assertEqual((f["price"], "almost never" in f["sub"]), (.838, False))
 
     def test_after_the_fix_nothing_is_left_to_fix(self):
         m = market(orders=[his()])
         f, = row(m)["fix"]
-        bids = {**BIDS, "0.838": str(85.5 + f["qty"])}
-        again = market(bids, orders=[his(), his("bid", f["price"], f["qty"], "b")])
+        bids = {**BIDS, str(f["price"]): str(f["qty"])}
+        again = market(bids, orders=[his(), his("bid", f["price"], f["qty"], "b", holds=True)])
         self.assertIsNone(row(again, was=1.2))
         self.assertIsNone(row(again, "bid", was=0.0))
+
+    def test_shares_that_hold_the_side_move_with_the_midpoint(self):
+        """The midpoint went up, and the shares that he put there for the Target Size are outside the limit."""
+        m = market({"0.858": "85.5", "0.857": "100.97", "0.789": "34"}, {"0.859": "311.49", "0.90": "200"},
+                   [his("ask", .859, 310.56), his("bid", .789, 34, "b", holds=True)])
+        r = row(m)
+        f, = r["fix"]
+        self.assertEqual((f["do"], f["id"], f["side"], f["price"], f["qty"], f["title"]), ("move", "b", "bid", .809, 34, "Move your bid for 34 to 80.9¢"))
+        self.assertEqual(f["sub"], "about $1.25 a day more · almost never fills")
+        self.assertAlmostEqual(after(m, r), r["gain"], places=6)
+        self.assertIsNone(row(m, "bid", was=0.0))        # it is no order that stopped
+        few = market({"0.858": "45", "0.789": "34"}, {"0.859": "311.49"}, [his("ask", .859, 310.56), his("bid", .789, 34, "b", holds=True)])
+        self.assertEqual([(f["do"], f["qty"]) for f in row(few)["fix"]], [("place", 175.0)])     # it is not enough any more: more shares
 
     def test_both_sides_are_short(self):
         m = market({"0.10": "150"}, {"0.11": "120"}, [his("ask", .11, 100)], {**VA, "max_spread": .055}, tick=.01)
         r = row(m)
         self.assertIn("Both sides are too small: 150 shares in bids and 120 in asks within 5.5¢ of the midpoint. Each side must have 200", r["why"])
         self.assertEqual([(f["side"], f["qty"]) for f in r["fix"]], [("bid", 70.0), ("ask", 100.0)])
-        self.assertEqual(r["fix"][0]["sub"], "$7.00 · both orders are necessary")
+        self.assertEqual(r["fix"][0]["sub"], "$4.20 · both orders are necessary")
         self.assertTrue(all(f["also"].endswith("a day more in total with both orders.") for f in r["fix"]))
         self.assertAlmostEqual(after(m, r), r["gain"], places=6)
 
@@ -89,17 +139,17 @@ class Stopped(unittest.TestCase):
         m = market(orders=[his()])
         r = row(m, free_usd=20.0, six=lambda: (.84, 360.0))
         self.assertEqual((r["fix"], r["cancel"]), ([], ""))
-        self.assertEqual(r["say"], "To fill it takes 34 shares in bids, for $28.49, and you have $20.00 free. This market paid 84% of the last 6 hours, "
+        self.assertEqual(r["say"], "To fill it takes 34 shares in bids, for $26.83, and you have $20.00 free. This market paid 84% of the last 6 hours, "
                                    "so it can start again by itself. You can wait.")
-        dear = market(orders=[his()], rate=20.0, cost=.05)
+        dear = market(orders=[his()], rate=200.0, cost=.05)
         r = row(dear, six=lambda: (.2, 360.0))
-        self.assertIn("That earns about $1.48 a day more, and fills cost about $34.00 a day.", r["say"])
+        self.assertIn("That earns about $1.25 a day more, and fills cost about $1.87 a day.", r["say"])
         self.assertIn("This market paid only 20% of the last 6 hours. An order that earns nothing can still fill. Cancel it", r["say"])
         self.assertEqual(r["cancel"], "a")
         self.assertIn("paid nobody in the last 45 minutes", row(dear, six=lambda: (0.0, 45.0))["say"])
 
     def test_an_exit_order_is_never_to_be_cancelled(self):
-        m = market(orders=[his(intent="SELL_LONG")], rate=20.0, cost=.05)
+        m = market(orders=[his(intent="SELL_LONG")], rate=200.0, cost=.05)
         r = row(m, six=lambda: (0.0, 360.0))
         self.assertEqual((r["cancel"], r["say"].endswith("It still offers your shares. Leave it.")), ("", True))
         behind = market({"0.60": "900"}, {"0.61": "300", "0.70": "50"}, [his("ask", .65, 50, intent="SELL_LONG")], tick=.01)
@@ -121,7 +171,7 @@ class Stopped(unittest.TestCase):
                          ("about $0.11 a day more", "By the order book now, your orders here earn about $0.30 a day more in total with it."))
         dear = row(market({"0.59": "900"}, asks, [his("ask", .64, 80)], tick=.01, rate=5.0, cost=.02))
         self.assertEqual((dear["fix"], dear["cancel"]), ([], "a"))
-        self.assertIn("At 60¢ it would earn about $0.30 a day more, and fills there cost about $8.00 a day. It earns again only when the price comes back to it.",
+        self.assertIn("At 60¢ it would earn about $0.30 a day more, and its fills would cost about $7.20 a day more. It earns again only when the price comes back to it.",
                       dear["say"])
 
     def test_a_move_needs_the_money_for_both_orders(self):
@@ -136,7 +186,9 @@ class Stopped(unittest.TestCase):
         m = market({"0.59": "900"}, {"0.60": "150", "0.62": "100", "0.70": "80"}, [his("ask", .70, 80)], tick=.01)
         r = row(m)
         self.assertEqual(r["why"], "Your price is 10.5¢ from the midpoint. Only orders within 5.5¢ of it are paid.")
-        self.assertEqual((r["fix"][0]["do"], r["fix"][0]["price"]), ("move", .6))
+        # one step behind the best price: 30 of the 43 cents a day that can be had, and less than half of the fills
+        self.assertEqual((r["fix"][0]["do"], r["fix"][0]["price"], r["fix"][0]["sub"]), ("move", .61, "about $0.30 a day more · fills cost about $0.02 a day more"))
+        self.assertAlmostEqual(after(m, r), r["gain"], places=6)
 
     def test_alone_on_a_side_there_is_no_price_to_join(self):
         m = market({"0.40": "900"}, {"0.70": "300"}, [his("ask", .70, 300)], tick=.01)
@@ -181,11 +233,11 @@ class Less(unittest.TestCase):
         self.assertAlmostEqual(after(m, r) - m["his"][0]["est_day"], r["gain"], places=6)
         r = row(self.m(rate=1.4, cost=.004), was=.9, pool_then=1.25, then=then)
         self.assertEqual((r["fix"], r["cancel"]), ([], ""))     # they do not, and he reads the two numbers
-        self.assertTrue(r["say"].endswith("so each person gets less. The same shares again would earn about $0.21 a day more, and their fills "
+        self.assertTrue(r["say"].endswith("so each person gets less. 80 more shares would earn about $0.21 a day more, and their fills "
                                           "cost about $0.45 a day. The order still earns. Leave it."), r["say"])
         r = row(self.m(rate=.2, cost=.003), was=1.0, pool_then=1.25, then=then, free_usd=10.0)
         self.assertEqual(r["fix"], [])                      # they do, and he has not the money
-        self.assertIn("The same shares again take $55.20, and you have $10.00 free. The order still earns. Leave it.", r["say"])
+        self.assertIn("80 more shares take $55.20, and you have $10.00 free. The order still earns. Leave it.", r["say"])
         r = row(self.m(rate=.2, cost=.003, intent="SELL_LONG"), was=1.0, pool_then=1.25, then=then)
         self.assertTrue(r["say"].endswith("You cannot change that. The order still earns. Leave it."), r["say"])
 
@@ -408,12 +460,15 @@ class Running(Whole):
             f = x["fix"][0]
             _c, v = await post(port, "/live/order/review", json.dumps({"slug": x["s"], "side": f["side"], "price": f"{f['price'] * 100:g}",
                                                                        "qty": f"{f['qty']:g}"}).encode(), GOOD)
-            self.assertEqual(v["title"], "Bid 20 shares at 8¢")
+            self.assertEqual(v["title"], "Bid 20 shares at 3.5¢")         # far behind the best price: it only has to count
+            self.assertIn("Its shares count for the 100 that the bid side must have.", " ".join(v["lines"]))
             _c, p = await post(port, "/live/order/place", json.dumps({"ticket": v["ticket"]}).encode(), GOOD)
             self.assertEqual(p["state"], "placed", p)
-            r.live.apply([{"t": "f", "s": "m-0", "r": 3, "b": [["0.080", "110"]], "a": [["0.090", "400"]], "st": {}}])
+            r.live.apply([{"t": "f", "s": "m-0", "r": 3, "b": [["0.080", "90"], ["0.035", "20"]], "a": [["0.090", "400"]], "st": {}}])
             d = await until(port, lambda d: d["earning"] == 2)
             self.assertEqual([y["state"] for y in d["rows"] if y["fix"]], [])
+            held = next(o for o in r.mine.view(main.time.time())["orders"] if o["side"] == "bid")
+            self.assertEqual((held["holds"], held["pays"], held["why"]), (True, True, "it keeps the bid side at its 100 shares"))
         await self.run_it(during)
 
     async def run_it(self, during, **more):

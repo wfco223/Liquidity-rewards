@@ -247,6 +247,36 @@ class Stopped(unittest.TestCase):
         self.pass_(40)
         self.assertEqual((self.m.orders["b"]["why"], self.news()), ("the order is too far from the midpoint", []))
 
+    def test_an_order_that_only_holds_its_side_is_never_not_earning(self):
+        """Owner, 2026-12-22: the extra shares rest far from the midpoint. They earn nothing there, and that is no news."""
+        self.rows = [order("a"), order("h", price=0.61, qty=700.0)]
+        self.m.live.books.bids[SLUG] = {"0.653": "400", "0.61": "700"}
+        self.m.on_book(SLUG, self.t)
+        self.pass_(10)
+        h = self.m.orders["h"]
+        self.assertEqual((h["holds"], h["pays"], h["why"]), (True, True, f"it keeps the bid side at its {TERM['target']:g} shares"))
+        self.assertLess(h["earned"], 1e-6)
+        self.assertGreater(self.m.orders["a"]["est_day"], 0.1)                       # and the other one earns because of it
+        row = next(o for o in self.m.view(self.t)["orders"] if o["id"] == "h")
+        self.assertEqual((row["holds"], row["pays"]), (True, True))
+        self.m.live.books.bids[SLUG] = {"0.653": "1400", "0.61": "700"}              # other people fill the side: it is not necessary now
+        self.m.on_book(SLUG, self.t)
+        self.pass_(40)
+        self.assertEqual((h["pays"], h["why"], self.news()), (True, f"the bid side has its {TERM['target']:g} shares without it now", []))
+        self.book(False)                                                             # the asks are too small: the order that earned is news
+        self.pass_(20)
+        self.assertEqual((h["pays"], [n["price"] for n in self.m.notice_rows()]), (False, [0.653]))
+        kept = json.loads(json.dumps(self.m.state()))                                # and it is still known after a deploy
+        self.assertTrue(kept["orders"]["h"]["holds"])
+
+    def test_an_order_that_the_price_left_behind_is_no_such_order(self):
+        self.pass_(5)                                                                # it was at the best price when he placed it
+        self.m.live.books.bids[SLUG] = {"0.653": "150", "0.670": "900"}
+        self.m.live.books.asks[SLUG] = {"0.671": "900"}
+        self.m.on_book(SLUG, self.t)
+        self.pass_(20)
+        self.assertEqual((self.m.orders["a"].get("holds"), self.news()), (False, [("stopped", "Better prices fill the target")]))
+
     def test_nothing_is_said_on_what_is_not_known(self):
         self.m.terms.by_slug.clear()
         self.m.terms.read_at = 0.0                                                   # the terms are not read yet
