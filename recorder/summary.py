@@ -17,7 +17,11 @@ side, price and size of an order that filled, stopped earning or is gone.
 It never carries an order id, a key, a balance or a list of what he owns.
 RECORDER_WIDGET=0 turns it off.
 
-"Not in" means no resting order of his and no shares in that market.
+"Not in" means no resting order of his and no shares in that market. The
+sides are in the order of their EXPECTED VALUE, the same as the first tab
+(owner, the same day: "bring the most positive ev to the top"): the
+reward less what fills cost (recorder/value.py). A side worth less than
+nothing is left out.
 """
 
 from __future__ import annotations
@@ -32,8 +36,10 @@ OUT_FRAC = 0.02           # getting out at once costs 2% of the order or less
 
 def spots_not_in(rows: list[dict], mine_markets: set[str]) -> list[dict]:
     """The best sides he has no order in: paying now, stable, cheap to
-    get out of, ranked by the time-weighted rate (six hours, else what
-    history there is, else the book now)."""
+    get out of, ranked by the expected value: the lower of the
+    time-weighted rate (six hours, else what history there is) and the
+    book now, less the cost of fills. `rate`, `lo` and `hi` are after
+    that cost; `reward` is the time-weighted rate alone."""
     out = []
     for r in rows:
         if r["kind"] != "pays" or not r["stable"] or r["s"] in mine_markets:
@@ -42,13 +48,15 @@ def spots_not_in(rows: list[dict], mine_markets: set[str]) -> list[dict]:
             continue
         has = r.get("avg_6h") is not None
         rate = r["avg_6h"] if has else r["est_day"]
-        if rate <= 0:
+        risk, sure = r.get("risk_day") or 0.0, min(rate, r["est_day"])
+        if sure - risk <= 0:
             continue
+        less = lambda x: round(max(x - risk, 0.0), 4)  # noqa: E731
         out.append({"name": r["name"], "group": r["group"], "side": r["side"],
                     "price": r["price"], "qty": r["qty"], "cost": r["cost"],
-                    "rate": round(rate, 4), "now": r["est_day"],
-                    "lo": r["lo_6h"] if has else r["est_day"],
-                    "hi": r["hi_6h"] if has else r["est_day"],
+                    "rate": less(sure), "reward": round(rate, 4), "risk": round(risk, 4), "now": r["est_day"],
+                    "lo": less(min(r["lo_6h"], sure) if has else sure),
+                    "hi": less(r["hi_6h"] if has else r["est_day"]),
                     "on": r["on_6h"] if has else 1.0,
                     "hist_min": r["min_6h"] if has else 0.0,
                     "exit_est_day": r.get("exit_est_day") or 0.0, "flat": r["flat"]})
@@ -57,7 +65,7 @@ def spots_not_in(rows: list[dict], mine_markets: set[str]) -> list[dict]:
 
 
 def build(status: dict, rows: list[dict], mine_view: dict | None, mine_markets: set[str],
-          now_ms: int, terms_ok: bool) -> dict:
+          now_ms: int, terms_ok: bool, value: dict | None = None) -> dict:
     markets = status.get("markets") or {}
     age = status.get("last_frame_age_s")
     conns = [c for c in (status.get("connections") or {}).values()
@@ -68,7 +76,8 @@ def build(status: dict, rows: list[dict], mine_view: dict | None, mine_markets: 
            "recorder": {"live": live, "heard": markets.get("heard", 0),
                         "listed": markets.get("listed", 0), "last_frame_age_s": age},
            "spots": {"stake": STAKE, "terms": bool(terms_ok), "count": len(best),
-                     "rows": best[:SPOTS]},
+                     "rows": best[:SPOTS],
+                     "model": value},        # where the cost of fills comes from; None = the reward alone
            "notices": [], "mine": None}
     if mine_view is not None:
         out["notices"] = [{k: n.get(k) for k in ("key", "at", "kind", "name", "group", "side", "price", "qty", "of",

@@ -32,6 +32,8 @@ from __future__ import annotations
 import collections
 from array import array
 
+from .value import EVENT_GAP_S, WINDOW_H
+
 EPS = 1e-9
 HIST_KEEP_MS = 6 * 3600 * 1000
 HIST_MAX = 4000
@@ -527,6 +529,18 @@ class History:
             for slug in [s for s in store if s not in keep]:
                 del store[slug]
 
+    def events(self, slug: str, now_ms: int) -> tuple[int, float]:
+        """(how many times takers traded in the last hours, how many hours
+        are known). One taker's sweep of many orders counts one time.
+        For the fill rate of recorder/value.py."""
+        start, last, n = now_ms - WINDOW_H * 3600000, None, 0
+        for ms, _side, _q in self.trades.get(slug, ()):
+            if start < ms <= now_ms:
+                n += last is None or ms - last > EVENT_GAP_S * 1000
+                last = ms
+        known = now_ms - self.first_ms.get(slug, now_ms)
+        return n, max(min(known / 3600000.0, WINDOW_H), 0.0)
+
     def metrics(self, slug: str, now_ms: int, window_ms: int) -> dict:
         """Over the last `window_ms` (or since the first sight, when
         shorter): how far the midpoint ranged (cents), how many times a
@@ -561,8 +575,9 @@ class History:
 
 
 def rows(live, terms, stake_usd: float, window_min: float, now_ms: int,
-         past: Past | None = None) -> list[dict]:
-    """One row for each side of each watched market that has terms."""
+         past: Past | None = None, value=None) -> list[dict]:
+    """One row for each side of each watched market that has terms. With
+    `value` (recorder/value.py) each has what its fills would cost."""
     from .live import label
     out = []
     window_ms = int(window_min * 60000)
@@ -576,6 +591,7 @@ def rows(live, terms, stake_usd: float, window_min: float, now_ms: int,
         group, name = label(slug)
         other = pair_of(slug)
         have_pair = other is not None and other in live.books.bids
+        recent = live.hist.events(slug, now_ms) if value is not None else None
         for side, r in m["sides"].items():
             if r["kind"] == "empty":
                 continue
@@ -591,8 +607,9 @@ def rows(live, terms, stake_usd: float, window_min: float, now_ms: int,
                         seen.update({f"avg_{win}": round(v["avg"], 4), f"lo_{win}": round(v["lo"], 4),
                                      f"hi_{win}": round(v["hi"], 4), f"on_{win}": round(v["on"], 3),
                                      f"min_{win}": v["min"]})
+            risk = {} if value is None else value.of(slug, side, r["price"], r["qty"], tick, *recent)
             out.append({
-                **seen,
+                **seen, **risk,
                 "exit_price": f["rest_price"], "exit_est_day": round(f["rest_est_day"], 4),
                 "exit_gain": None if f["rest_gain"] is None else round(f["rest_gain"], 2),
                 "exit_pays": f["rest_kind"] == "pays",

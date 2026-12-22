@@ -15,13 +15,14 @@ name: Recorder run
 # second start waits for the first. GitHub stops a job at six hours, so the
 # recorder is stopped five minutes short of that and uploads its last file.
 #
-# What it writes: branch recorder-data (rec/<date>/... and status.json),
-# through this run's own token. Nothing on main, nothing on deploy.
+# What it writes: branch recorder-data (rec/<date>/..., status.json and
+# model/fills.json), through this run's own token. Nothing on main, nothing
+# on deploy.
 # 2026-12-20: first run.
 # 2026-12-21: owner, "Yes. Just keep running and getting more data" — a
 # new run is started as the one before it ends, by changing the line
 # below (a push of this file is the start). It stops when the owner says so.
-# last start asked: 2026-12-21T22:36Z (run 4)
+# last start asked: 2026-12-22T03:31Z (run 5)
 
 on:
   push:
@@ -72,3 +73,27 @@ jobs:
           # the stop signal makes the recorder close and upload its last file
           timeout --preserve-status --signal=TERM --kill-after=120 "${MINUTES}m" \
             python3 -u -m recorder.main
+
+      # how often orders fill and what a fill costs, counted again from the
+      # last 7 days of files: the page's expected value uses it (recorder/value.py)
+      - name: Fill numbers
+        if: always()
+        timeout-minutes: 8
+        env:
+          PYTHONPATH: .
+        run: |
+          git fetch -q --depth 1 origin recorder-data
+          git worktree add -q --detach /tmp/data FETCH_HEAD
+          python3 -m recorder.fills /tmp/data/rec --days 7 --out /tmp/fills.json
+          for try in 1 2 3; do
+            git -C /tmp/data fetch -q --depth 1 origin recorder-data
+            git -C /tmp/data checkout -q --detach FETCH_HEAD
+            mkdir -p /tmp/data/model && cp /tmp/fills.json /tmp/data/model/fills.json
+            git -C /tmp/data add model/fills.json
+            git -C /tmp/data -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -q -m "model: fill numbers from the last 7 days"
+            git -C /tmp/data push -q origin HEAD:recorder-data && exit 0
+            sleep 5
+          done
+          exit 1
