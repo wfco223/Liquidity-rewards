@@ -1,8 +1,8 @@
 {
- "written": "2026-12-22T21:42:32Z",
- "boot": "6b2a9de9",
- "started": "2026-12-22T15:57:29Z",
- "uptime_hours": 5.75,
+ "written": "2026-12-22T21:44:24Z",
+ "boot": "6b2aeefb",
+ "started": "2026-12-22T21:43:23Z",
+ "uptime_hours": 0.02,
  "read_only": true,
  "markets": {
   "listed": 162,
@@ -15,11 +15,11 @@
  },
  "connections": {
   "0": {
-   "state": "reconnecting",
+   "state": "live",
    "markets": 162,
-   "connects": 7,
-   "last_close": "stopping",
-   "since": "2026-12-22T21:16:08Z"
+   "connects": 1,
+   "last_close": "",
+   "since": "2026-12-22T21:43:24Z"
   },
   "1": {
    "state": "idle",
@@ -29,32 +29,32 @@
   }
  },
  "counts": {
-  "frames": 229514,
-  "books_same": 8431,
-  "books_full": 1134,
-  "books_changed": 219843,
-  "trades": 106,
+  "frames": 851,
+  "books_same": 8,
+  "books_full": 162,
+  "books_changed": 681,
+  "trades": 0,
   "unknown": 0,
   "refused": 0,
   "bad": 0
  },
- "lines": 226350,
- "files_cut": 24,
- "last_frame_age_s": 3.3,
+ "lines": 847,
+ "files_cut": 0,
+ "last_frame_age_s": 0.0,
  "lag_ms": {
-  "samples": 5000,
-  "p50": 120.0,
-  "p95": 168.2
+  "samples": 681,
+  "p50": 117.0,
+  "p95": 166.6
  },
  "trade_check": {
-  "markets_with_trades": 2,
-  "agree": 2,
+  "markets_with_trades": 0,
+  "agree": 0,
   "differ": 0,
   "differ_sample": {}
  },
  "rest_check": {
-  "reads": 1365,
-  "same_version_equal": 1335,
+  "reads": 3,
+  "same_version_equal": 3,
   "same_version_differ": 0,
   "errors": 0,
   "http_429": 0,
@@ -62,14 +62,27 @@
  },
  "files": {
   "store": "wfco223/Liquidity-rewards branch recorder-data",
-  "files_uploaded": 24,
-  "bytes_uploaded": 6756162,
+  "files_uploaded": 1,
+  "bytes_uploaded": 4358,
   "files_waiting": 0,
   "bytes_waiting": 0,
   "files_lost": 0,
   "lost_sample": [],
-  "last_file": "rec/2026-12-22/20261222T213000Z-6b2a9de9-00023.jsonl.gz",
+  "last_file": "terms/2026-12-22/20261222T214324Z.json.gz",
+  "last_file_ms": 1797975864893,
   "last_error": ""
+ },
+ "reward_list": {
+  "read": "2026-12-22T21:43:24Z",
+  "markets": 695,
+  "files": 1,
+  "last_file": "terms/2026-12-22/20261222T214324Z.json.gz",
+  "error": ""
+ },
+ "store": {
+  "on": false,
+  "note": "",
+  "saved_ms": 0
  },
  "errors": []
 }
