@@ -1,8 +1,8 @@
 {
- "written": "2026-12-22T10:10:58Z",
- "boot": "6b29fbd2",
- "started": "2026-12-22T04:25:54Z",
- "uptime_hours": 5.75,
+ "written": "2026-12-22T10:12:33Z",
+ "boot": "6b2a4cd5",
+ "started": "2026-12-22T10:11:33Z",
+ "uptime_hours": 0.02,
  "read_only": true,
  "markets": {
   "listed": 162,
@@ -15,11 +15,11 @@
  },
  "connections": {
   "0": {
-   "state": "reconnecting",
+   "state": "live",
    "markets": 162,
-   "connects": 6,
-   "last_close": "stopping",
-   "since": "2026-12-22T09:19:08Z"
+   "connects": 1,
+   "last_close": "",
+   "since": "2026-12-22T10:11:34Z"
   },
   "1": {
    "state": "idle",
@@ -29,32 +29,32 @@
   }
  },
  "counts": {
-  "frames": 253157,
-  "books_same": 12899,
-  "books_full": 972,
-  "books_changed": 239045,
-  "trades": 241,
+  "frames": 968,
+  "books_same": 19,
+  "books_full": 162,
+  "books_changed": 787,
+  "trades": 0,
   "unknown": 0,
   "refused": 0,
   "bad": 0
  },
- "lines": 245523,
- "files_cut": 24,
- "last_frame_age_s": 3.6,
+ "lines": 952,
+ "files_cut": 0,
+ "last_frame_age_s": 0.0,
  "lag_ms": {
-  "samples": 5000,
-  "p50": 119.7,
-  "p95": 178.0
+  "samples": 787,
+  "p50": 108.7,
+  "p95": 171.3
  },
  "trade_check": {
-  "markets_with_trades": 8,
-  "agree": 8,
+  "markets_with_trades": 0,
+  "agree": 0,
   "differ": 0,
   "differ_sample": {}
  },
  "rest_check": {
-  "reads": 1365,
-  "same_version_equal": 1340,
+  "reads": 2,
+  "same_version_equal": 2,
   "same_version_differ": 0,
   "errors": 0,
   "http_429": 0,
@@ -62,13 +62,13 @@
  },
  "files": {
   "store": "wfco223/Liquidity-rewards branch recorder-data",
-  "files_uploaded": 24,
-  "bytes_uploaded": 7279415,
+  "files_uploaded": 0,
+  "bytes_uploaded": 0,
   "files_waiting": 0,
   "bytes_waiting": 0,
   "files_lost": 0,
   "lost_sample": [],
-  "last_file": "rec/2026-12-22/20261222T100000Z-6b29fbd2-00023.jsonl.gz",
+  "last_file": "",
   "last_error": ""
  },
  "errors": []
