@@ -137,14 +137,29 @@ class Exchange:
             return 200, None                             # placed, and an answer that is not JSON
         return 200, answer
 
+    def fill(self, oid, qty):
+        """Somebody trades `qty` shares against an order of his that rests."""
+        with self.lock:
+            o = next(x for x in self.rows if x["id"] == oid)
+            o["left"] = round(o["left"] - qty, 2)
+            o["state"] = "ORDER_STATE_PARTIALLY_FILLED" if o["left"] > 0 else "ORDER_STATE_FILLED"
+            if o["left"] <= 0:
+                o["to"] = self.clock()
+            self._book(o["slug"], SIDE[o["intent"]], o["price"], -qty)
+            self._trade(o, qty)
+
     def _trade(self, o, qty):
         long = SIDE[o["intent"]] == "BUY"
         self.positions[o["slug"]] = round(self.positions.get(o["slug"], 0) + (qty if long else -qty), 2)
+        now = self.clock()
+        at = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(now)) + f".{int(now % 1 * 1e9):09d}Z"
         ex = {"order": self.order_row(o), "lastShares": f"{qty:.4f}", "lastPx": usd(o["price"]),
-              "type": "EXECUTION_TYPE_FILL", "transactTime": "2026-12-21T23:00:00Z", "aggressor": False}
+              "type": "EXECUTION_TYPE_FILL", "transactTime": at, "aggressor": False}
         self.trades.insert(0, {"type": "ACTIVITY_TYPE_TRADE",
-                               "trade": {"id": "T" + o["id"], "marketSlug": o["slug"], "passiveExecution": ex,
-                                         "aggressorExecution": {"order": {"id": "SOMEBODY"}, "lastShares": f"{qty:.4f}"}}})
+                               "trade": {"id": f"T{len(self.trades)}{o['id']}", "marketSlug": o["slug"],
+                                         "passiveExecution": ex, "createTime": at, "isAggressor": False,
+                                         "aggressorExecution": {"order": {"id": "SOMEBODY", "intent": "ORDER_INTENT_UNDEFINED"},
+                                                                "lastShares": f"{qty:.4f}", "transactTime": at}}})
 
     def _cancel(self, oid, body):
         o = next((x for x in self.rows if x["id"] == oid), None)

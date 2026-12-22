@@ -5,18 +5,24 @@ READ-ONLY, and the one part of the recorder that reads the ACCOUNT
 (owner, 2026-12-21: "Can you code the recorder to keep track of the
 bids / asks I place"; "each time I place one, the recorder should
 estimate the rewards rate that it then validates against the official
-api when that info comes out"). Two signed GETs and nothing else:
+api when that info comes out"). Four signed GETs and nothing else:
 
     GET https://api.polymarket.us/v1/orders/open
     GET .../v1/incentives/earnings?startDate=YYYY-MM-DD
+    GET .../v1/portfolio/activities        the trade record: what filled
+    GET .../v1/portfolio/positions         what he owns
 
 It places nothing, moves nothing and cancels nothing: there is no such
-call in this file, and a test holds it to these two GETs.
+call in this file, and a test holds it to these four GETs.
 
 What it keeps:
   * each resting order, from the read that first shows it to the read
-    that no longer does (the open list does not say whether an order
-    that left was filled or cancelled);
+    that no longer does. The open list does not say why an order left;
+    the trade record names the order in each trade, so a fill is told
+    from a cancel;
+  * what he must see until he clears it: an order that filled, stopped
+    earning, or is gone (recorder/notices.py);
+  * the shares he owns in each market;
   * PREDICTED, once, when an order is first seen: the book at that
     moment, and the time-weighted average of what that order would have
     earned over the hour and the six hours before it (recorder/spots.py,
@@ -38,16 +44,21 @@ file on the container's disk; a new deployment starts it again.
 
 from __future__ import annotations
 
+import calendar
 import collections
 import json
 import os
+import re
 import time
 
+from .notices import EARNED_S, GONE_S, STOPPED_S, WHY, Notices
 from .spots import WINDOWS, if_filled, own_estimates, pair_of
 
 TRADE_API = "https://api.polymarket.us"
 ORDERS_PATH = "/v1/orders/open"
 EARNINGS_PATH = "/v1/incentives/earnings"
+TRADES_PATH = "/v1/portfolio/activities"
+POSITIONS_PATH = "/v1/portfolio/positions"
 EARNINGS_HOSTS = ("https://api.prod.polymarketexchange.com", TRADE_API)
 DEAD = frozenset({"ORDER_STATE_REPLACED", "ORDER_STATE_CANCELED", "ORDER_STATE_CANCELLED",
                   "ORDER_STATE_FILLED", "ORDER_STATE_EXPIRED", "ORDER_STATE_REJECTED",
@@ -58,6 +69,16 @@ REST_SIDE = {"ORDER_INTENT_BUY_LONG": "bid", "ORDER_INTENT_SELL_SHORT": "bid",
              "ORDER_INTENT_BUY_SHORT": "ask", "ORDER_INTENT_SELL_LONG": "ask"}
 MINE_EVERY_S = 20.0
 EARNINGS_EVERY_S = 1800.0
+TRADES_EVERY_S = 60.0         # and at each pass while an order that left is not explained
+POSITIONS_EVERY_S = 60.0      # and at each pass for MOVED_S after a trade or a change
+MOVED_S = 180.0
+TRADE_PAGES = 5
+FIRST_BACK_S = 600.0          # a first start looks this far back for fills
+BACK_S = 900.0                # each later read goes this far behind the newest trade seen
+FILLS_KEEP, SEEN_KEEP = 300, 3000
+QTY_EPS = 0.005
+# what an order keeps when it leaves the list, and has again when it is back
+GOES_ON = ("first_ms", "earned", "life_s", "paid_s", "pred", "est_at_place", "found", "cancel_ms")
 GAP_MAX_S = 300.0
 EVENTS_KEEP = 300
 DONE_KEEP = 300
@@ -118,13 +139,56 @@ def order_of(o: dict) -> dict | None:
             "intent": intent.replace("ORDER_INTENT_", ""), "created": str(o.get("createTime") or "")}
 
 
+STAMP = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?")
+
+
+def when_ms(text) -> int:
+    """The exchange's time stamp in milliseconds; 0 when it is none."""
+    m = STAMP.match(str(text or ""))
+    if not m:
+        return 0
+    return calendar.timegm(time.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S")) * 1000 + int(((m.group(2) or "") + "000")[:3])
+
+
+def fills_of(rows: list[dict], known) -> list[dict]:
+    """His executions in rows of the trade record. A trade carries both
+    sides, and often both with an intent. His is the side whose order is
+    known to be his; else the side the trade's own `isAggressor` names (in
+    the recorded answer of 2026-08-14 it is the side that is never
+    redacted, 60 of 60); else the only side with an intent."""
+    out = []
+    for a in rows:
+        t = a.get("trade") if isinstance(a.get("trade"), dict) else {}
+        sides = [(name == "aggressorExecution", t.get(name)) for name in ("passiveExecution", "aggressorExecution")
+                 if isinstance(t.get(name), dict) and isinstance(t[name].get("order"), dict)]
+        intent = lambda ex: str(ex["order"].get("intent") or "")  # noqa: E731
+        mine = [x for x in sides if str(x[1]["order"].get("id") or "") in known]
+        if not mine and isinstance(t.get("isAggressor"), bool):
+            mine = [x for x in sides if x[0] == t["isAggressor"]]
+        if not mine:
+            mine = [x for x in sides if intent(x[1]) in REST_SIDE]
+            mine = mine if len(mine) == 1 else []
+        for taker, ex in mine:
+            o = ex["order"]
+            oid, slug, qty = str(o.get("id") or ""), str(t.get("marketSlug") or o.get("marketSlug") or ""), num(ex.get("lastShares"))
+            if not (oid and slug and qty > 0):
+                continue
+            side = REST_SIDE.get(intent(ex)) or ("bid" if str(o.get("side") or "").upper().endswith("BUY") else "ask")
+            left = None if o.get("leavesQuantity") is None else num(o["leavesQuantity"])
+            out.append({"tid": f"{t.get('id') or ex.get('id') or ''}|{oid}", "id": oid, "s": slug, "side": side,
+                        "qty": qty, "price": num(ex.get("lastPx")) or num(o.get("price")),
+                        "cum": num(o.get("cumQuantity")), "of": num(o.get("quantity")), "left": left,
+                        "taker": taker, "ms": when_ms(ex.get("transactTime") or t.get("createTime"))})
+    return out
+
+
 def leaving(rec: dict, now: float) -> bool:
     """His cancel of this order was taken by the exchange not long ago."""
     return now - (rec.get("cancel_ms") or 0) / 1000.0 < CANCEL_LAG_S
 
 
 class Account:
-    """The two signed reads. `sign(method, path)` returns the headers."""
+    """The four signed reads. `sign(method, path)` returns the headers."""
 
     def __init__(self, sign, get=None, trade_api: str = TRADE_API, earnings_hosts=EARNINGS_HOSTS):
         self.sign = sign
@@ -134,7 +198,10 @@ class Account:
 
     def _http_get(self, host: str, path: str, params: dict | None) -> dict:
         import requests
-        r = requests.get(host + path, headers=self.sign("GET", path), params=params, timeout=20)
+        # the trade record and the positions come between two reads of the
+        # open list, and the trade record has hung before: they wait less
+        r = requests.get(host + path, headers=self.sign("GET", path), params=params,
+                         timeout=8 if path in (TRADES_PATH, POSITIONS_PATH) else 20)
         if r.status_code != 200:
             raise RuntimeError(f"{path}: HTTP {r.status_code}")
         j = r.json()
@@ -156,6 +223,37 @@ class Account:
             if j.get("eof") or not (cursor or token):
                 break
         return [x for x in (order_of(o) for o in rows) if x is not None]
+
+    def trades(self, since_ms: int) -> list[dict]:
+        """The rows of the trade record, newest first, back to `since_ms`."""
+        rows, cursor = [], None
+        for _ in range(TRADE_PAGES):
+            params = {"types": ["ACTIVITY_TYPE_TRADE"], "limit": 100, "sortOrder": "SORT_ORDER_DESCENDING"}
+            if cursor:
+                params["cursor"] = cursor
+            j = self._get(self.trade_api, TRADES_PATH, params)
+            page = [a for a in j.get("activities") or [] if isinstance(a, dict)]
+            rows.extend(page)
+            cursor = j.get("nextCursor")
+            last = when_ms((page[-1].get("trade") or {}).get("createTime")) if page else 0
+            if j.get("eof") or not cursor or not page or last < since_ms:
+                break
+        return rows
+
+    def positions(self) -> dict[str, float]:
+        """Shares he owns in each market; less than 0 is a short."""
+        out, cursor = {}, None
+        for _ in range(20):
+            params = {"limit": 100, **({"cursor": cursor} if cursor else {})}
+            j = self._get(self.trade_api, POSITIONS_PATH, params)
+            for slug, p in (j.get("positions") or {}).items():
+                net = num(p["netPositionDecimal"] if p.get("netPositionDecimal") is not None else p.get("netPosition"))
+                if abs(net) >= QTY_EPS:
+                    out[str(slug)] = round(net, 2)
+            cursor = j.get("nextCursor")
+            if j.get("eof") or not cursor:
+                return out
+        raise RuntimeError("the positions list did not end")
 
     def earnings(self, start_date: str) -> list[dict]:
         last = None
@@ -200,6 +298,15 @@ class Mine:
         self.saved_at = 0.0
         self.first = True
         self.ok = False                         # orders verified lately and the feed fresh
+        self.notices = Notices()                # what he must see until he clears it
+        self.fills: dict[str, dict] = {}        # order id -> how much of it filled, from the trade record
+        self.seen: dict[str, int] = {}          # trades taken already -> their time (ms)
+        self.fills_from_ms = 0                  # trades before this are history, not news
+        self.missing: dict[str, dict] = {}      # orders that left and are not explained yet
+        self.net: dict[str, float] = {}         # market -> shares he owns (less than 0: short)
+        self.net_at = 0.0
+        self.trades_at = 0.0
+        self.moved_at = 0.0
         self.error = ""
         self._load()
         self._index()
@@ -219,23 +326,42 @@ class Mine:
         for r in rows:
             rec = self.orders.get(r["id"])
             if rec is None:
+                back = self._back(r["id"])
                 rec = self.orders[r["id"]] = {**r, "first_ms": ms, "est_at_place": None, "pred": {},
                                               "est_day": 0.0, "share": 0.0, "pays": False,
-                                              "why": "", "earned": 0.0, "paid_s": 0.0, "life_s": 0.0}
-                self._event(ms, "found" if self.first else "placed", rec)
-                rec["found"] = self.first
+                                              "why": "", "earned": 0.0, "paid_s": 0.0, "life_s": 0.0, **back}
+                if not back:
+                    self._event(ms, "found" if self.first else "placed", rec)
+                    rec["found"] = self.first
                 touched.add(r["s"])
             elif abs(rec["price"] - r["price"]) > 1e-9 or abs(rec["qty"] - r["qty"]) > 1e-9:
                 was = f"{rec['qty']:g} at {rec['price']:g}"
-                rec.update(price=r["price"], qty=r["qty"])
-                self._event(ms, "changed", rec, was)
+                less = rec["qty"] - r["qty"] if abs(rec["price"] - r["price"]) <= 1e-9 else 0.0
+                filled = rec.get("new_fill") or 0.0
+                rec.update(price=r["price"], qty=r["qty"], new_fill=max(filled - max(less, 0.0), 0.0))
+                if not (less > 0 and filled >= less - QTY_EPS):     # else the "filled" line says it
+                    self._event(ms, "changed", rec, was)
+                    self.events[-1]["less"] = less > 0
+                self.moved_at = now
                 touched.add(r["s"])
         for oid in [k for k in self.orders if k not in seen]:
             rec = self.orders.pop(oid)
-            self._event(ms, "cancelled" if leaving(rec, now) else "left", rec)
-            self.done.append({k: rec.get(k) for k in ("id", "s", "side", "price", "qty", "first_ms",
-                                                      "earned", "life_s", "pred", "found")}
-                             | {"left_ms": ms})
+            self.notices.drop(oid, "stopped")
+            self.moved_at = now
+            fill, news = self.fills.get(oid) or {}, self.notices.get(oid, "filled")
+            if news is not None:
+                news["earned"] = round(rec.get("earned") or 0.0, 6)
+            if leaving(rec, now):
+                self._event(ms, "cancelled", rec)
+            elif fill.get("all") or (rec.get("new_fill") or 0.0) >= rec["qty"] - QTY_EPS:
+                for e in self.events:                               # the "filled" line says it
+                    if e["id"] == oid and e["kind"] == "filled":
+                        e["earned"] = round(rec.get("earned") or 0.0, 6)
+            else:
+                self._event(ms, "left", rec)
+                self.missing[oid] = {"at": now, "rec": {k: rec.get(k) for k in ("s", "side", "price", "qty",
+                                                                                "paid_s", "earned")}}
+            self.done.append({k: rec.get(k) for k in ("id", "s", "side", "price", "qty", *GOES_ON)} | {"left_ms": ms})
             touched.add(rec["s"])
         self.first = False
         self.read_at = now
@@ -246,6 +372,21 @@ class Mine:
                 self._reprice(slug, now)
             else:
                 self.mark.pop(slug, None)
+
+    def _back(self, oid: str) -> dict:
+        """The exchange's list can leave an order out for a read, or for
+        some minutes, while it rests. Here it is again: it goes on as it
+        was, and it neither left nor is gone. Returns what it had."""
+        self.missing.pop(oid, None)
+        self.notices.drop(oid, "gone")
+        was = next((d for d in reversed(self.done) if d["id"] == oid), None)
+        if was is None:
+            return {}
+        self.done.remove(was)
+        keep = [e for e in self.events if not (e["id"] == oid and e["kind"] in ("left", "cancelled"))]
+        self.events.clear()
+        self.events.extend(keep)
+        return {k: was[k] for k in GOES_ON if was.get(k) is not None}
 
     # -- what the page's order taps tell the tracker (recorder/orders.py) ------
     def cancel_sent(self, order_id: str, now: float) -> None:
@@ -267,16 +408,135 @@ class Mine:
                             "note": str(note)[:300]})
 
     def changed_ago(self, slug: str, now: float) -> float | None:
-        """Seconds since an order of his in this market last left the list
-        or changed its size, when that is under two minutes and was not
-        his own cancel: the exchange's position can be behind that."""
+        """Seconds since an order of his in this market last filled, left
+        the list or changed its size, when that is under two minutes and
+        was not his own cancel: the exchange's position can be behind that."""
         for e in reversed(self.events):
             ago = now - e["ms"] / 1000.0
             if ago > CHANGED_LATELY_S:
                 return None
-            if e["s"] == slug and e["kind"] in ("left", "changed"):
+            if e["s"] == slug and e["kind"] in ("left", "changed", "filled"):
                 return max(ago, 0.0)
         return None
+
+    # -- the trade record and what he owns --------------------------------------
+    def trades_due(self, rows: list[dict], now: float) -> bool:
+        """Is it time to read the trade record? Once a minute; at once when
+        this read of the open list shows an order gone or smaller; and at
+        each pass until that is explained."""
+        if self.missing or now - self.trades_at >= TRADES_EVERY_S:
+            return True
+        have = {r["id"]: r["qty"] for r in rows}
+        return any(have.get(oid, 0.0) < rec["qty"] - QTY_EPS and not leaving(rec, now)
+                   for oid, rec in self.orders.items())
+
+    def trades_since(self, now: float) -> int:
+        """How far back the next read of the trade record must go (ms)."""
+        return max(self.fills_from_ms or int((now - FIRST_BACK_S) * 1000),
+                   max(self.seen.values(), default=0) - int(BACK_S * 1000))
+
+    def take_trades(self, rows: list[dict], now: float) -> None:
+        """Rows of the trade record. Each trade of his that is new makes a
+        "filled" line in the changes and a notice. Called BEFORE the open
+        list of the same pass is taken, so that a fill explains what left."""
+        if not self.fills_from_ms:
+            self.fills_from_ms = int((now - FIRST_BACK_S) * 1000)
+        known = {*self.orders, *self.fills, *self.missing, *(d["id"] for d in self.done)}
+        new: dict[str, list[dict]] = {}
+        for f in fills_of(rows, known):
+            if f["ms"] >= self.fills_from_ms and f["tid"] not in self.seen:
+                self.seen[f["tid"]] = f["ms"]
+                new.setdefault(f["id"], []).append(f)
+        for oid, fs in new.items():
+            self._filled(oid, sorted(fs, key=lambda f: f["ms"]), oid in known, now)
+        self.trades_at = now
+        for oid, g in list(self.missing.items()):
+            if now - g["at"] >= GONE_S:             # the record was read well after it left, and names no fill
+                del self.missing[oid]
+                if (g["rec"].get("paid_s") or 0.0) >= EARNED_S:
+                    self.notices.put(oid, "gone", int(g["at"] * 1000), g["rec"])
+        self.fills = dict(list(self.fills.items())[-FILLS_KEEP:])
+        self.seen = dict(list(self.seen.items())[-SEEN_KEEP:])
+        self.notices.trim(now)
+
+    def _filled(self, oid: str, fs: list[dict], known: bool, now: float) -> None:
+        last, qty = fs[-1], sum(f["qty"] for f in fs)
+        was = self.fills.pop(oid, None) or {"cum": 0.0, "of": 0.0}
+        cum = max([was["cum"], *(f["cum"] for f in fs)]) if last["cum"] else was["cum"] + qty
+        whole = last["left"] is not None and last["left"] <= QTY_EPS or last["of"] > 0 and cum >= last["of"] - QTY_EPS
+        of = cum if whole else max(last["of"], was["of"], cum)
+        self.fills[oid] = {"cum": round(cum, 2), "of": round(of, 2), "all": bool(whole), "ms": last["ms"]}
+        rec = self.orders.get(oid)
+        if rec is not None:
+            rec["new_fill"] = (rec.get("new_fill") or 0.0) + qty
+        gone = self.missing.get(oid)
+        if whole or gone and qty >= gone["rec"]["qty"] - QTY_EPS:
+            self.missing.pop(oid, None)
+            self.notices.drop(oid, "gone")
+        # one line an order: this one takes the place of the "left" or
+        # "smaller" line that it explains, and of its own earlier line
+        earned, keep = (rec or {}).get("earned") or 0.0, []
+        for e in self.events:
+            mine = e["id"] == oid and last["ms"] - e["ms"] < 6 * 3600 * 1000
+            if mine and (e["kind"] == "filled" or e["kind"] == "changed" and e.get("less")
+                         or e["kind"] == "left" and oid not in self.missing):
+                earned = max(earned, e.get("earned") or 0.0)
+            else:
+                keep.append(e)
+        self.events.clear()
+        self.events.extend(keep)
+        row = {"s": last["s"], "side": last["side"], "price": last["price"], "qty": round(cum, 2)}
+        row["earned"] = earned
+        self._event(last["ms"], "filled", {**row, "id": oid})
+        self.events[-1]["of"] = round(of, 2)
+        # an order he gave to trade at once, somewhere else, is no news to him
+        if known or not last["taker"]:
+            self.notices.put(oid, "filled", last["ms"], row, of=round(of, 2))
+        self.moved_at = now
+
+    def net_due(self, now: float) -> bool:
+        """The exchange's position can be behind a fill, so it is read at
+        each pass for some minutes after one."""
+        return now - self.net_at >= (POSITIONS_EVERY_S if now - self.moved_at > MOVED_S else 1.0)
+
+    def take_positions(self, net: dict[str, float], now: float) -> None:
+        self.net, self.net_at = dict(net), now
+
+    def _watch(self, now: float) -> None:
+        """An order that earned before and earns nothing now: a notice
+        after STOPPED_S. It goes away by itself when the order earns."""
+        ms = int(now * 1000)
+        for oid, rec in self.orders.items():
+            if rec["pays"] or leaving(rec, now):
+                rec["idle_ms"] = 0
+                self.notices.drop(oid, "stopped")
+            elif not self.ok or rec["why"] not in WHY:
+                continue                            # not known: nothing is said
+            elif not rec.get("idle_ms"):
+                rec["idle_ms"] = ms
+            elif ms - rec["idle_ms"] >= STOPPED_S * 1000 and (rec.get("paid_s") or 0.0) >= EARNED_S:
+                n = self.notices.get(oid, "stopped")
+                if n is None:
+                    self.notices.put(oid, "stopped", rec["idle_ms"], rec, why=WHY[rec["why"]])
+                else:
+                    n.update(why=WHY[rec["why"]], qty=rec["qty"], earned=round(rec["earned"], 6))
+
+    def notice_rows(self) -> list[dict]:
+        """The notices as the widget shows them: with the market's name,
+        and for a fill the exit order that would rest on the other side."""
+        from .live import label
+        out = []
+        for n in self.notices.view():
+            slug = n.pop("s")
+            group, name = label(slug)
+            row = {**n, "group": group, "name": name}
+            term = self.terms.by_slug.get(slug)
+            if n["kind"] == "filled" and term is not None and slug in self.live.books.bids:
+                f = if_filled(n["side"], n["price"], n["qty"], self.live.books.bids[slug],
+                              self.live.books.asks.get(slug) or {}, self.live.tick.get(slug, 0.01), term, None, None)
+                row.update(exit_price=f["rest_price"], exit_est_day=round(f["rest_est_day"], 4))
+            out.append(row)
+        return out
 
     def _event(self, ms: int, kind: str, rec: dict, was: str = "") -> None:
         self.events.append({"ms": ms, "kind": kind, "id": rec["id"], "s": rec["s"],
@@ -385,6 +645,7 @@ class Mine:
             self._accrue(slug, now)
             self._reprice(slug, now)
         self.ok = ok_now
+        self._watch(now)
 
     def calibration(self) -> dict:
         """Each way of predicting, held against what was measured, over
@@ -483,6 +744,8 @@ class Mine:
                 "paid_at_ms": int(self.paid_at * 1000), "error": self.error,
                 "orders": orders, "est_day": round(sum(r["est_day"] for r in orders), 4),
                 "events": list(self.events)[::-1][:100], "days": self.days(now),
+                "notices": self.notice_rows(),
+                "own": self.net, "own_at_ms": int(self.net_at * 1000),
                 "calibration": self.calibration()}
 
     # -- the file on the container's disk -------------------------------------
@@ -505,7 +768,9 @@ class Mine:
         disk, and what a new copy of the server is handed at a deploy
         (recorder/handover.py)."""
         return {"hours": self.hours, "covered": self.covered, "paid": self.paid,
-                "orders": self.orders, "events": list(self.events), "done": list(self.done)}
+                "orders": self.orders, "events": list(self.events), "done": list(self.done),
+                "notices": self.notices.rows, "fills": self.fills, "seen": self.seen,
+                "fills_from_ms": self.fills_from_ms, "missing": self.missing}
 
     def take_state(self, j: dict) -> bool:
         """Take a kept state. A state of the wrong shape is refused whole
@@ -524,9 +789,18 @@ class Mine:
                         and rec.get("side") in ("bid", "ask")):
                     return False
                 float(rec["price"]), float(rec["qty"])
+            # what an older copy of the server did not keep starts empty
+            fills = {str(k): {"cum": float(v["cum"]), "of": float(v["of"]), "all": bool(v["all"]), "ms": int(v["ms"])}
+                     for k, v in (j.get("fills") or {}).items()}
+            trades = {str(k): int(v) for k, v in (j.get("seen") or {}).items()}
+            since = int(j.get("fills_from_ms") or 0)
+            missing = {str(k): {"at": float(v["at"]), "rec": dict(v["rec"])} for k, v in (j.get("missing") or {}).items()
+                       if {"s", "side", "price", "qty"} <= set(v["rec"])}
         except (AttributeError, TypeError, ValueError, IndexError, KeyError):
             return False
         self.hours, self.covered, self.paid, self.orders = hours, covered, paid, orders
+        self.fills, self.seen, self.fills_from_ms, self.missing = fills, trades, since, missing
+        self.notices.take(j.get("notices"))
         self.events.clear()
         self.events.extend(events)
         self.done.clear()

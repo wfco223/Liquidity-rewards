@@ -10,12 +10,14 @@ it. Told that anyone with the app's address could then read it, and
 offered a summary with no order details, he answered: "I'd be more
 comfortable with much more being shown." So it carries his resting
 orders (market, side, price, size, what each earns) and the measured and
-paid dollars per day. It never carries an order id, a key, a balance or
-a position. RECORDER_WIDGET=0 turns it off.
+paid dollars per day. The same day he asked for his fills on it ("if one
+of my orders fills that should be what is on the widget until I clear it
+out"), so it carries the notices of recorder/notices.py too: the market,
+side, price and size of an order that filled, stopped earning or is gone.
+It never carries an order id, a key, a balance or a list of what he owns.
+RECORDER_WIDGET=0 turns it off.
 
-"Not in" means no resting order of his in that market: the recorder does
-not read positions, so a market he holds shares in with no order resting
-can be listed.
+"Not in" means no resting order of his and no shares in that market.
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ STAKE = 100.0
 SPOTS = 8
 ORDERS = 12
 DAYS = 7
+NOTICES = 20
 OUT_FRAC = 0.02           # getting out at once costs 2% of the order or less
 
 
@@ -66,8 +69,11 @@ def build(status: dict, rows: list[dict], mine_view: dict | None, mine_markets: 
                         "listed": markets.get("listed", 0), "last_frame_age_s": age},
            "spots": {"stake": STAKE, "terms": bool(terms_ok), "count": len(best),
                      "rows": best[:SPOTS]},
-           "mine": None}
+           "notices": [], "mine": None}
     if mine_view is not None:
+        out["notices"] = [{k: n.get(k) for k in ("key", "at", "kind", "name", "group", "side", "price", "qty", "of",
+                                                 "why", "earned", "exit_price", "exit_est_day") if n.get(k) is not None}
+                          for n in (mine_view.get("notices") or [])[:NOTICES]]
         days = mine_view.get("days") or []
         today = next((d for d in days if d.get("open")), None)
         closed = [d for d in days if not d.get("open")]

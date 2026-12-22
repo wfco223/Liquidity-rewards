@@ -60,7 +60,7 @@ import time
 
 from .core import Recorder
 from .live import Live, Server, port_from
-from .mine import EARNINGS_EVERY_S, MINE_EVERY_S, Account, Mine, utc_day
+from .mine import EARNINGS_EVERY_S, MINE_EVERY_S, Account, Mine, leaving, utc_day
 from .sink import Chunk, GitHubStore, LocalStore, Spool, iso
 from .spots import PAST_EVERY_S, WINDOWS, Past, levels_of, new_order, rows as spot_rows
 from . import handover, refill, summary
@@ -544,21 +544,41 @@ class Runner:
                 waited += 5.0
 
     async def mine_loop(self) -> None:
-        """The account's open orders every MINE_EVERY_S, the estimate on
-        the live books, and the exchange's payout rows every
-        EARNINGS_EVERY_S. Signed GETs only (recorder/mine.py)."""
+        """The account's open orders every MINE_EVERY_S, the trade record
+        (what filled) and what he owns, the estimate on the live books,
+        and the exchange's payout rows every EARNINGS_EVERY_S. Signed GETs
+        only (recorder/mine.py)."""
         acct = Account(lambda method, path: auth_headers(self.key_id, self.secret, method, path),
                        **({"trade_api": self.env["RECORDER_TRADE_API"],
                            "earnings_hosts": (self.env["RECORDER_TRADE_API"],)}
                           if self.env.get("RECORDER_TRADE_API") else {}))
+        failed: dict[str, str] = {}
+
+        async def extra(what: str, read, take) -> None:
+            """A read that may fail with no harm: said once, tried again."""
+            try:
+                take(await asyncio.to_thread(read), time.time())
+                failed.pop(what, None)
+            except Exception as e:  # noqa: BLE001 — what was read before stands
+                text = f"my orders, {what}: {type(e).__name__}: {e}"[:200]
+                if failed.get(what) != text:
+                    failed[what] = text
+                    self._err(text)
+
         while not self.stop.is_set():
             self.look_again = False
             try:
                 rows = await asyncio.to_thread(acct.open_orders)
+                if self.mine.trades_due(rows, time.time()):
+                    # before the list is taken: a fill explains what left it
+                    since = self.mine.trades_since(time.time())
+                    await extra("trades", lambda: acct.trades(since), self.mine.take_trades)
                 self.mine.take_orders(rows, time.time())
                 self.mine.error = ""
             except Exception as e:  # noqa: BLE001 — the page says the read failed
                 self.mine.error = f"my orders: {type(e).__name__}: {e}"[:200]
+            if self.mine.net_due(time.time()):
+                await extra("positions", acct.positions, self.mine.take_positions)
             now = time.time()
             age = self.status().get("last_frame_age_s")
             # the meter runs only on a fresh feed (and, inside, a fresh open list)
@@ -707,16 +727,17 @@ class Runner:
 
     def widget_view(self) -> dict:
         """What /widget.json answers, worked out at most once in ten
-        seconds (recorder/summary.py)."""
+        seconds, and at once when there is a new notice (recorder/summary.py)."""
         now = time.time()
-        if self._widget_cache and now - self._widget_cache[0] < 10.0:
+        news = [n["at"] for n in self.mine.notices.rows.values()] if self.mine is not None else []
+        if self._widget_cache and now - self._widget_cache[0] < 10.0 and self._widget_cache[2] == news:
             return self._widget_cache[1]
         rows = spot_rows(self.live, self.terms, summary.STAKE, 60.0, int(now * 1000), self.past)
         got = summary.build(self.status(), rows,
                             self.mine.view(now) if self.mine is not None else None,
-                            set(self.mine.by_market) if self.mine is not None else set(),
+                            {*self.mine.by_market, *self.mine.net} if self.mine is not None else set(),
                             int(now * 1000), bool(self.terms.by_slug))
-        self._widget_cache = (now, got)
+        self._widget_cache = (now, got, news)
         return got
 
     def spots_view(self, stake: float, window_min: float) -> dict:
@@ -732,6 +753,12 @@ class Runner:
                "rows": spot_rows(self.live, self.terms, stake, window_min, int(now * 1000),
                                  self.past),
                "terms": self.terms.report()}
+        if self.mine is not None:           # only a page with a key has it (run): what he owns and has on order there
+            got["own_read"] = self.mine.net_at > 0
+            for r in got["rows"]:
+                r["own"] = self.mine.net.get(r["s"], 0.0)
+                r["my"] = [{k: o[k] for k in ("side", "price", "qty")} for o in self.mine.by_market.get(r["s"], ())
+                           if not leaving(o, now)]
         if len(self._spots_cache) > 50:
             self._spots_cache.clear()
         self._spots_cache[key] = (now, got)
