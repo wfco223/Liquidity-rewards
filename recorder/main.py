@@ -38,6 +38,9 @@ Settings (environment; every one has a default):
                         "where to rest" tab then has nothing to show)
   RECORDER_REFILL       0 = do not read the last six hours back from the
                         recorded files after a start (recorder/refill.py)
+  RECORDER_POOLS        0 = do not keep the reward list over time
+                        (recorder/pools.py). It is kept where the files go to
+                        GitHub; 1 = keep it in RECORDER_DIR too
   RECORDER_VALUE        0 = no expected value, only the reward (the numbers of
                         recorder/value.py; newer ones are looked for on the
                         data branch once an hour)
@@ -66,7 +69,7 @@ from .live import Live, Server, port_from
 from .mine import EARNINGS_EVERY_S, MINE_EVERY_S, Account, Mine, leaving, utc_day
 from .sink import Chunk, GitHubStore, LocalStore, Spool, iso
 from .spots import PAST_EVERY_S, WINDOWS, Past, levels_of, new_order, pair_of, rows as spot_rows
-from . import drops, handover, refill, shares, summary, value
+from . import drops, handover, pools, refill, shares, summary, value
 from .terms import HOST as TERMS_HOST, Terms
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -84,6 +87,7 @@ MARKETS_REFRESH_S = 600.0
 RECONNECT_MIN_S, RECONNECT_MAX_S = 5.0, 60.0
 TERMS_EVERY_S = 1800.0
 TERMS_LIST_EVERY_S = 6 * 3600.0
+POOLS_EVERY_S, POOLS_AGAIN_S = 1800.0, 300.0      # the reward list, kept over time; and after a read that failed
 VALUE_HOST = "https://raw.githubusercontent.com"
 VALUE_PATH = "model/fills.json"      # on the data branch (recorder/fills.py writes it)
 VALUE_EVERY_S = 3600.0
@@ -184,6 +188,9 @@ class Runner:
                 store = GitHubStore(self.repo, self.token,
                                     env.get("RECORDER_BRANCH", "recorder-data"))
         self.spool = Spool(store)
+        # the reward list over time (recorder/pools.py), where the files are kept
+        self.pools_on = env.get("RECORDER_POOLS", "1" if isinstance(store, GitHubStore) else "0") == "1"
+        self.pools_say = {"read": "", "markets": 0, "files": 0, "last_file": "", "error": ""}
         self.rec = Recorder()
         self.boot = format(int(time.time()), "x")
         self.started = time.time()
@@ -517,6 +524,7 @@ class Runner:
             "trade_check": self.rec.tally.report(),
             "rest_check": dict(self.rest),
             "files": self.spool.report(),
+            "reward_list": dict(self.pools_say) if self.pools_on else "off",
             "errors": self.errors[-10:],
         }
 
@@ -559,6 +567,30 @@ class Runner:
                    and generation == self.generation):
                 await self._sleep(5.0)
                 waited += 5.0
+
+    async def pools_loop(self) -> None:
+        """The whole politics reward list every POOLS_EVERY_S, written down
+        when a run starts and each time it changed (recorder/pools.py).
+        Public reads, no key; the file goes out with the next upload."""
+        listed, kept, say_ = Terms(host=self.terms.host), None, self.pools_say
+        while not self.stop.is_set():
+            wait = POOLS_EVERY_S
+            try:
+                got = pools.listing(await asyncio.to_thread(listed.list_rows))
+                if not got:
+                    raise RuntimeError("the list came back empty")
+                now = time.time()
+                say_.update(read=iso(now), markets=pools.count(got), error="")
+                if got != kept:
+                    path, data = pools.file_of(got, now)
+                    self.spool.add(path, data)
+                    say_.update(files=say_["files"] + 1, last_file=path)
+                    kept = got
+            except Exception as e:  # noqa: BLE001 — tried again; the record goes on
+                say_["error"] = f"{type(e).__name__}: {e}"[:200]
+                self._err(f"reward list, to keep: {say_['error']}")
+                wait = POOLS_AGAIN_S
+            await self._sleep(wait)
 
     async def mine_loop(self) -> None:
         """The account's open orders every MINE_EVERY_S, the trade record
@@ -963,6 +995,8 @@ class Runner:
                  asyncio.create_task(self.rest_loop()),
                  asyncio.create_task(self.verify_loop())]
         tasks += [asyncio.create_task(self.socket_loop(i)) for i in range(MAX_CONNS)]
+        if self.pools_on:
+            tasks.append(asyncio.create_task(self.pools_loop()))
         port = port_from(self.env)
         if port:
             try:

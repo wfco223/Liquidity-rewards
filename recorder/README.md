@@ -13,6 +13,7 @@ the page").
 |---|---|
 | The watch list | `recorder/markets.txt` on `main`. Edit it on a phone; the recorder re-reads it every ten minutes. No deploy. |
 | The data | branch `recorder-data`, `rec/<date>/<time>-<boot>-<number>.jsonl.gz`, one file every 15 minutes |
+| The reward terms over time | `terms/<date>/<time>.json.gz` on branch `recorder-data` (see "The reward list over time") |
 | Its health | `status.json` on branch `recorder-data`, rewritten with every file |
 | The fill numbers | `model/fills.json` on branch `recorder-data`, made again after each recorder run (see "The expected value") |
 | On / off | the file `recorder/ACTIVE` (delete it and deploy to stop), or `RECORDER=0` in the app's settings |
@@ -427,6 +428,25 @@ uses the reward terms of now for the whole span. Public market data
 only; nothing about the account. `RECORDER_REFILL=0` turns it off. The
 live status carries `refill` (state, files, minutes, gaps, error).
 
+### The reward list over time
+
+Owner, 2026-12-22, about the plan for later: "most of the data that will be
+relevant to future plans will be generated in the future. We're just
+starting. We want to be ready."
+
+The exchange's reward list shows the terms of now and nothing of before,
+and the exchange changes them every few weeks. The recorded books say how
+many shares rested; without the pool of that day they do not say what a
+share earned. So each recorder run on GitHub also reads the whole politics
+list every 30 minutes (`recorder/pools.py`; public, no key) and writes it
+down when the run starts and each time something in it changed: every
+market with a paying program, watched or not, under its terms (program,
+pool, Target Size, discount, Max Spread, start) and by the exchange's
+subcategory. A list that was not read to its end is never written. Economic
+data markets are left out. `pools.read_file(bytes)` gives {market: terms}
+back. The server with the page does not do this. `RECORDER_POOLS=0` turns
+it off.
+
 ## Reading status.json
 
 - `markets.heard` of `markets.listed`: how many markets have sent a book.
@@ -441,6 +461,8 @@ live status carries `refill` (state, files, minutes, gaps, error).
 - `rest_check`: books read over REST and compared with the feed.
   `same_version_differ` should be 0.
 - `files.files_waiting`: files not yet uploaded. `files_lost` should be 0.
+- `reward_list`: when the reward list was last read, how many markets it
+  had, and how many files of it this run wrote; `error` should be empty.
 
 ## The file format
 

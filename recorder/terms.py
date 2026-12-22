@@ -159,13 +159,11 @@ class Terms:
         self._apply_event_n(slugs)
         return len(got)
 
-    def read_list(self, watched: list[str]) -> int:
-        """Every politics market with a paying program, to count the
-        markets in each event and the rewarded markets not watched."""
-        counts: dict[str, int] = {}
-        missing: dict[str, int] = {}
+    def list_rows(self) -> list[dict]:
+        """The whole politics reward list, each market once. A list that
+        does not end, or a page that fails, is an error: never a part."""
+        rows: list[dict] = []
         seen: set[str] = set()
-        watch = set(watched)
         token = ""
         for _page in range(LIST_PAGES_MAX):
             params = [("category", "POL"), ("page_size", str(LIST_PAGE))]
@@ -174,27 +172,36 @@ class Terms:
             j = self._get(params)
             for row in j.get("programs") or []:
                 slug = str(row.get("marketSlug") or "")
-                if not slug or slug in seen:
-                    continue
-                seen.add(slug)
-                t = term_of(row)
-                if t is None:
-                    continue
-                counts[event_key(slug)] = counts.get(event_key(slug), 0) + 1
-                if slug not in watch and not is_econ(slug):
-                    missing[t["pid"]] = missing.get(t["pid"], 0) + 1
+                if slug and slug not in seen:
+                    seen.add(slug)
+                    rows.append(row)
             token = str(j.get("nextPageToken") or "")
             if not token:
-                break
+                return rows
             time.sleep(0.2)
-        else:
-            raise RuntimeError(f"the reward list did not end in {LIST_PAGES_MAX} pages")
+        raise RuntimeError(f"the reward list did not end in {LIST_PAGES_MAX} pages")
+
+    def read_list(self, watched: list[str]) -> int:
+        """Every politics market with a paying program, to count the
+        markets in each event and the rewarded markets not watched."""
+        counts: dict[str, int] = {}
+        missing: dict[str, int] = {}
+        watch = set(watched)
+        rows = self.list_rows()
+        for row in rows:
+            slug = str(row["marketSlug"])
+            t = term_of(row)
+            if t is None:
+                continue
+            counts[event_key(slug)] = counts.get(event_key(slug), 0) + 1
+            if slug not in watch and not is_econ(slug):
+                missing[t["pid"]] = missing.get(t["pid"], 0) + 1
         self.event_n, self.event_n_from = counts, "the reward list"
         self.not_watched = dict(sorted(missing.items(), key=lambda kv: -kv[1]))
         self.rewarded_total = sum(counts.values())
         self.listed_at = time.time()
         self._apply_event_n(watched)
-        return len(seen)
+        return len(rows)
 
     def _apply_event_n(self, slugs: list[str]) -> None:
         own: dict[str, int] = {}
