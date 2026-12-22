@@ -77,7 +77,7 @@ class Stopped(unittest.TestCase):
         r = row(m, "bid", was=.05)
         f, = r["fix"]
         self.assertEqual((f["title"], f["sub"]), ("Rest a bid: 156 at 88.8¢", "$138.53 · about $0.59 a day more · almost never fills"))
-        near = drops.fill_up(m, drops.now_of(m), ["bid"], far=False)
+        near = drops.offer(m, [{"side": "bid", "price": .937, "qty": 156.0}])
         self.assertGreater(near["gain"], r["gain"])      # at the best price they would earn more, and be the first to go
         self.assertGreater(near["risk"], 50 * r["risk"])
         v = drops.now_of(m)
@@ -129,11 +129,13 @@ class Stopped(unittest.TestCase):
             if spread != .055:
                 self.assertEqual(got, want)
 
-    def test_near_the_best_price_only_where_the_far_one_does_not_help(self):
-        bids = {"0.838": "185", "0.738": "160"}
-        m = market(bids, orders=[his(qty=2.0)], asks={"0.839": "400"}, rate=.02)      # his ask earns less than a cent
-        f, = row(m)["fix"]
-        self.assertEqual((f["price"], "almost never" in f["sub"]), (.838, False))
+    def test_extra_shares_never_go_to_the_best_price(self):
+        """His ask earns less than a cent: 35 shares at the best bid would earn by themselves, but that is no fix, it is a new risk."""
+        m = market({"0.838": "185", "0.738": "160"}, orders=[his(qty=2.0)], asks={"0.839": "400"}, rate=.02)
+        self.assertTrue(drops.helps(drops.offer(m, [{"side": "bid", "price": .838, "qty": 35.0}])))
+        r = row(m)
+        self.assertEqual(r["fix"], [])
+        self.assertTrue(r["say"].startswith("To fill it takes 35 shares in bids, for $27.62. That earns about $0.01 a day more, and fills cost about $0.00 a day."), r["say"])
 
     def test_after_the_fix_nothing_is_left_to_fix(self):
         m = market(orders=[his()])
@@ -271,6 +273,27 @@ class Less(unittest.TestCase):
         r = row(self.m(rate=.2, cost=.003, intent="SELL_LONG"), was=1.0, pool_then=1.25, then=then)
         self.assertTrue(r["say"].endswith("You cannot change that. The order still earns. Leave it."), r["say"])
 
+    def test_a_fix_that_can_fill_must_be_worth_its_risk(self):
+        """Owner, 2026-12-22: the fixes should add "the least amount of risk". That morning the tab wanted 9 shares more for
+        6 cents a day, and 73 more for 36 cents with 29 cents of fills."""
+        one = {"add": [], "off": (), "money": 9.0, "rare": False}
+        for gain, risk, yes in ((.06, 0.0, False), (.36, .29, False), (.10, 0.0, True), (.36, .17, True), (.36, .19, False), (.12, .03, False), (.30, -.2, True)):
+            self.assertEqual(drops.helps({**one, "gain": gain, "risk": risk}), yes, (gain, risk))
+        self.assertTrue(drops.helps({**one, "gain": .06, "risk": 0.0, "rare": True}))        # one that almost never fills adds no such risk
+        self.assertFalse(drops.helps({**one, "gain": .04, "risk": 0.0, "rare": True}))
+        then = (0.0, .305, ((.30, 900.0),), ((.31, 100.0), (.32, 400.0)))
+        r = row(self.m(rate=.75, cost=.004), was=1.0, pool_then=1.25, then=then)
+        self.assertEqual((r["fix"], r["cancel"]), ([], ""))
+        self.assertIn("80 more shares would earn about $0.21 a day more, and their fills cost about $0.24 a day. The order still earns. Leave it.", r["say"])
+
+    def test_no_more_shares_than_the_drop_needs(self):
+        then = (0.0, .305, ((.30, 900.0),), ((.31, 100.0), (.32, 400.0)))
+        r = row(self.m(rate=.1, cost=.003), was=.6, pool_then=1.25, then=then)          # it must earn 8 cents more to be no drop
+        self.assertEqual(r["fix"], [])                   # 28 shares do that: too little for a new risk, and more shares are more risk
+        self.assertIn("28 more shares would earn only about $0.09 a day more. The order still earns. Leave it.", r["say"])
+        f, = row(self.m(rate=.1, cost=.003), was=.7, pool_then=1.25, then=then)["fix"]
+        self.assertEqual((f["title"], f["sub"]), ("Add 60 more at 31¢", "$41.40 · about $0.16 a day more · fills cost about $0.02 a day"))
+
     def test_the_best_price_moved_away(self):
         m = self.m({"0.31": "100", "0.32": "400"}, price=.32, qty=100.0)
         then = (0.0, .315, ((.31, 900.0),), ((.32, 400.0),))
@@ -298,6 +321,8 @@ class Less(unittest.TestCase):
         thin = market({"0.30": "205"}, self.ASKS, [his("ask", .31, 80, idle=None, lately=.1)], tick=.01)
         r = row(thin, was=.4, hour=lambda: (.62, 60.0, 1))
         self.assertIn("this market paid only 62% of the last hour: the bid side has 205 shares and must have 200", r["why"])
+        some = self.m(lately=.25)                        # it was never at nothing, and it is back: no card for that
+        self.assertIsNone(row(some, was=.4, hour=lambda: (1.0, 60.0, 0)))
         self.assertEqual([(f["side"], f["qty"]) for f in r["fix"]], [("bid", 15.0)])
         self.assertRegex(r["fix"][0]["also"], r"with it\. It also keeps this market paid: the stops cost you about \$0\.1\d a day\.$")
 
@@ -314,7 +339,8 @@ class Gone(unittest.TestCase):
         self.assertEqual((r["state"], r["now"], r["orders"][0]["qty"]), ("gone", 0, 80.0))
         self.assertIn("The exchange removed it, or you cancelled it in the app of the exchange.", r["why"])
         self.assertEqual((r["fix"][0]["do"], r["fix"][0]["title"]), ("place", "Rest it again: ask 80 at 31¢"))
-        self.assertEqual(row(self.m(rate=9.0, cost=.05), left=self.left("gone"))["say"], "The same order would not earn more than its fills cost now.")
+        self.assertEqual(row(self.m(rate=9.0, cost=.05), left=self.left("gone"))["say"],
+                         "At 31¢ the same order would earn about $0.30 a day now, and its fills would cost about $36.00 a day.")
 
     def test_a_fill_offers_the_way_out_first(self):
         own = {"free": 80.0, "best": "rest", "rest": {"side": "bid"}}
