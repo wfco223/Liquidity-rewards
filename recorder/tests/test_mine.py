@@ -78,12 +78,13 @@ class Reading(unittest.TestCase):
                          [("2026-12-21", SLUG, 1.25, "PAID"), ("2026-12-21", "m-2", 0.5, "PENDING")])
         self.assertEqual(calls[-1][0], mine.TRADE_API)                # the second host, after the first failed
 
-    def test_the_file_reads_two_paths_and_writes_nothing(self):
+    def test_the_file_reads_four_paths_and_writes_nothing(self):
         with open(os.path.join(main.HERE, "mine.py"), encoding="utf-8") as f:
             text = f.read()
         code = text.split('"""', 2)[2]
         self.assertEqual(set(re.findall(r'"(/v1/[^"]*)"', code)),
-                         {"/v1/orders/open", "/v1/incentives/earnings"})
+                         {"/v1/orders/open", "/v1/incentives/earnings",
+                          "/v1/portfolio/activities", "/v1/portfolio/positions"})
         for word in ("requests.post", "requests.put", "requests.delete", "requests.patch", ".post(",
                      "/cancel", "/modify", "from v3", "import v3", "from lite", "OrderDesk"):
             self.assertFalse(word in code, f"mine.py mentions {word}")
@@ -447,7 +448,8 @@ class Page(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([(o["id"], o["s"], o["side"], o["qty"]) for o in d["orders"]], [("o-1", "m-0", "bid", 25.0)])
         self.assertEqual(d["orders"][0]["why"], "the reward terms are not read yet")
         self.assertTrue(all(h[0] == "GET" and h[2] for h in hits))               # signed GETs only
-        self.assertEqual({h[1] for h in hits}, {"/v1/orders/open", "/v1/incentives/earnings"})
+        self.assertEqual({h[1] for h in hits}, {"/v1/orders/open", "/v1/incentives/earnings",
+                                                "/v1/portfolio/activities", "/v1/portfolio/positions"})
         w = json.loads(wbody)
         self.assertEqual((wcode, wcode2), (200, 404))                              # no key; and the off switch
         self.assertEqual((w["mine"]["n_orders"], w["mine"]["orders"][0]["qty"]), (1, 25.0))

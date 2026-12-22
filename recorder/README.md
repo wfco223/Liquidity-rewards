@@ -3,7 +3,7 @@
 Watches a list of markets and writes down every book change and every
 trade. Everything it does by itself **only reads**: the exchange's market
 feed, public books, the reward terms and, for the page, the owner's own
-open orders and payouts. One file can place or cancel an order,
+open orders, trades, shares and payouts. One file can place or cancel an order,
 `orders.py`: only for a tap of the owner on the page (see "Orders from
 the page").
 
@@ -40,8 +40,8 @@ the book stood still (`recorder/spots.py`; the same arithmetic as
   (`recorder/terms.py`), read every 30 minutes. The pool is the event's:
   pool ÷ markets in the event ÷ 2 sides.
 - "Pays now": both sides hold the Target Size within the Max Spread of
-  the midpoint. "One side is short": an order of at least the shortfall
-  on that side would make the market pay.
+  the midpoint. "Side needs shares": one side is under the Target Size,
+  and an order of at least the shortfall there would make the market pay.
 - "Stable": over the last 60 minutes the midpoint moved 1¢ or less and a
   best price changed 4 times or fewer.
 - The price step (1¢ or 0.1¢) is read from the prices in the book.
@@ -63,6 +63,17 @@ the book stood still (`recorder/spots.py`; the same arithmetic as
   (see "The averages after a restart").
 - It is an estimate, not a promise: no correction factor, no fill model.
 - `RECORDER_TERMS=0` turns the reads off.
+- SHORT (owner, 2026-12-21: "there is a lot of unhelpful information.
+  Remove a lot of the words"): one side at a time, Bids or Asks ("so that
+  I'm either looking at all the bids or all that asks"); a row is the
+  market, what the order earns a day, its price, and what the exit order
+  earns (his choice when asked what else to keep). The order size and the
+  filters are under Options, the rest is on the market's own sheet, and
+  the recorder's numbers are on the Live tab.
+- A row says what is his in that market (owner, the same day: "whether I
+  own or have an order in the position"): his orders on that side, the
+  shares he owns, or the shares he is short. Only a page with a key has
+  this.
 
 ### The "My orders" tab
 
@@ -70,18 +81,23 @@ The account's own resting orders (owner, 2026-12-21: "Can you code the
 recorder to keep track of the bids / asks I place"; "each time I place
 one, the recorder should estimate the rewards rate that it then validates
 against the official api when that info comes out"). `recorder/mine.py`
-only reads: two signed GETs, the open-orders list and the earnings list,
-and a test holds the file to those two.
+only reads: four signed GETs, the open-orders list, the earnings list, the
+trade record and the positions, and a test holds the file to those four.
 
 - On only with the live page on, the exchange keys set AND a page key
   (`DASH_PASSWORD`) set: the orders are never served in the open.
   `RECORDER_MINE=0` turns it off.
 - The open list is read every 20 seconds. An order is "placed" at the
   read that first shows it and "left the list" at the read that no longer
-  does; the list does not say whether it filled or was cancelled. An
-  order he cancels on the page reads "cancelled", and it is measured no
-  more from that moment, although the exchange can list it for some
-  minutes longer.
+  does. An order he cancels on the page reads "cancelled", and it is
+  measured no more from that moment, although the exchange can list it for
+  some minutes longer. An order that is on the list again goes on as it
+  was: the list can leave one out for a read.
+- The trade record says what FILLED: it names the order in each trade. It
+  is read once a minute, and at once when an order is gone or smaller.
+  One line an order, "Filled", with how much of it.
+- What he owns (the exchange's positions) is read once a minute, and at
+  each pass for three minutes after a fill.
 - PREDICTED (before the fact), once, when the order is first seen: the
   time-weighted average of what that order — its price, its size — would
   have earned over the hour and the six hours BEFORE it. The book at the
@@ -104,6 +120,28 @@ and a test holds the file to those two.
 - Nothing of this goes to GitHub (the repository is public). The state is
   a file on the container's disk; see "The measured totals across a
   deploy".
+
+### What he must see until he clears it
+
+Owner, 2026-12-21: "on the widget if one of my orders fills that should be
+what is on the widget until I clear it out. Same thing if one of my orders
+is no longer earning after previously having earned." `recorder/notices.py`
+keeps the notices, `recorder/mine.py` finds them, the widget shows them:
+
+- **Filled**: the trade record names an order of his, all of it or a part.
+  One notice an order; more of it filled is news again.
+- **Not earning**: an order that earned for a minute or more has earned
+  nothing for five minutes. It goes away by itself when the order earns
+  again (his answer when asked), is cancelled or fills. Nothing is said
+  while it is not known: the feed is down, or the terms are not read.
+- **Order gone**: an order that earned left the list, he did not cancel it
+  on the page, and the trade record names no fill of it for three minutes
+  more. The exchange took it off (all of them at once on 2026-09-11 and
+  2026-09-18), or he cancelled it in the exchange's own app. It goes away
+  by itself when the order is on the list again.
+- Clearing is the widget's own: it remembers what he cleared, and a notice
+  comes back only with news in it. The server keeps the newest 60 for 30
+  days, and hands them on at a deploy with the measured totals.
 
 ### Orders from the page
 
@@ -167,8 +205,9 @@ hold a key. Owner, 2026-12-21, told that anyone with the app's address
 could read it and offered a version with no order details: "I'd be more
 comfortable with much more being shown." It holds his resting orders
 (market, side, price, size, what each earns, the prediction), the measured
-and paid dollars per day, and the best market sides he has no order in. It
-never holds an order id, a key, a balance or a position.
+and paid dollars per day, the notices (what filled, stopped earning or is
+gone), and the best market sides he has no order and no shares in. It
+never holds an order id, a key, a balance or a list of what he owns.
 `RECORDER_WIDGET=0` turns it off.
 
 ### The averages after a restart
