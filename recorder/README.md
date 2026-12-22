@@ -1,9 +1,11 @@
 # The recorder
 
 Watches a list of markets and writes down every book change and every
-trade. It is **read-only**: it subscribes to the exchange's market feed
-and reads public books. It has no code path to an order, a cancel or any
-account call.
+trade. Everything it does by itself **only reads**: the exchange's market
+feed, public books, the reward terms and, for the page, the owner's own
+open orders and payouts. One file can place or cancel an order,
+`orders.py`: only for a tap of the owner on the page (see "Orders from
+the page").
 
 ## Where things are
 
@@ -19,7 +21,6 @@ account call.
 `recorder/live.py` serves one page that shows what the recorder hears, as
 it hears it: the trades, the best bid and ask of every market, and one
 market's order book on a tap. The page asks for new data once a second.
-It is read-only, like the rest: GET only, no account data.
 
 - It is on when `RECORDER_HTTP_PORT` is set, or when `APP=recorder` (the
   launcher then starts no trading app and the recorder takes `$PORT`).
@@ -42,8 +43,7 @@ the book stood still (`recorder/spots.py`; the same arithmetic as
   the midpoint. "One side is short": an order of at least the shortfall
   on that side would make the market pay.
 - "Stable": over the last 60 minutes the midpoint moved 1¢ or less and a
-  best price changed 4 times or fewer. The history starts when the
-  recorder starts.
+  best price changed 4 times or fewer.
 - The price step (1¢ or 0.1¢) is read from the prices in the book.
 - "If filled" (owner, 2026-12-20: "where I can be long term so that even
   if I get filled, I won't be out all that much money"; "Another way of
@@ -59,7 +59,8 @@ the book stood still (`recorder/spots.py`; the same arithmetic as
   minute of what the order would earn, kept six hours (`spots.Past`); the
   row shows the average over the last 6 hours (or the last hour, or the
   book now), the lowest and highest reading, and the part of the time it
-  earned at all. The history starts when the server starts.
+  earned at all. After a start it is read back from the recorded files
+  (see "The averages after a restart").
 - It is an estimate, not a promise: no correction factor, no fill model.
 - `RECORDER_TERMS=0` turns the reads off.
 
@@ -68,8 +69,8 @@ the book stood still (`recorder/spots.py`; the same arithmetic as
 The account's own resting orders (owner, 2026-12-21: "Can you code the
 recorder to keep track of the bids / asks I place"; "each time I place
 one, the recorder should estimate the rewards rate that it then validates
-against the official api when that info comes out"). `recorder/mine.py`,
-read-only: two signed GETs, the open-orders list and the earnings list,
+against the official api when that info comes out"). `recorder/mine.py`
+only reads: two signed GETs, the open-orders list and the earnings list,
 and a test holds the file to those two.
 
 - On only with the live page on, the exchange keys set AND a page key
@@ -77,7 +78,10 @@ and a test holds the file to those two.
   `RECORDER_MINE=0` turns it off.
 - The open list is read every 20 seconds. An order is "placed" at the
   read that first shows it and "left the list" at the read that no longer
-  does; the list does not say whether it filled or was cancelled.
+  does; the list does not say whether it filled or was cancelled. An
+  order he cancels on the page reads "cancelled", and it is measured no
+  more from that moment, although the exchange can list it for some
+  minutes longer.
 - PREDICTED (before the fact), once, when the order is first seen: the
   time-weighted average of what that order — its price, its size — would
   have earned over the hour and the six hours BEFORE it. The book at the
@@ -98,7 +102,62 @@ and a test holds the file to those two.
   markets posted so far. A day is 00:00-24:00 UTC, an assumption until a
   paid day confirms it.
 - Nothing of this goes to GitHub (the repository is public). The state is
-  a file on the container's disk; a new deployment starts it again.
+  a file on the container's disk; see "The measured totals across a
+  deploy".
+
+### Orders from the page
+
+Owner, 2026-12-21: "Now make it so that I can place orders from the
+website". `recorder/orders.py`. A market opened on the page has a form
+above its order book (bid or ask, price, shares), filled with the best
+price and the order size of the first tab, and each order in "My orders"
+has a Cancel button.
+
+- **The page key is enough** (owner, 2026-12-21: "orders don't need a
+  second code"), as in the earlier apps: whoever has the key can place
+  and cancel. It is on wherever "My orders" is on, `RECORDER_ORDERS=0`
+  turns it off, and it is never on for a page with no key set or for the
+  recorder runs on GitHub (they have no page). The key goes in a header,
+  never in the address.
+- The key cannot be guessed at speed: after ten wrong keys in ten minutes
+  an address must wait (`live.KeyGuard`), for every call that needs the
+  key. Only that address waits, so a stranger cannot lock the owner out.
+- **Two taps.** "Review order" sends nothing: it reads the market, his
+  orders, his position and his buying power, and shows the exact order,
+  what it does if it fills, its reward estimate (the same average as the
+  first tab) and what he should know (it is much better than the best
+  price, the price step moved it, it takes more than his buying power, he
+  has the same order already, it earns nothing now and why). "Place
+  order" reads all of it again and sends that order. If it would now do
+  something else, nothing is sent.
+- **Never two times.** A review can place one order. A double tap, or a
+  request repeated after a lost answer, gets the first one's answer. A
+  placement with no clear answer is looked for on the open list and never
+  sent again.
+- **It rests or is refused**: post-only, good-till-cancelled, through
+  `v3/orders.py` and its rails (confirmed by the order's id; never the
+  exchange's change-order call; at most 20,000 shares an order). To
+  change an order: cancel it, then place the new one.
+- Only the markets on the watch list, and never econ markets. Cancel
+  works for each of his open orders.
+- A sale counts what his other asks already offer, so shares are not
+  offered two times. An order larger than what is free of his position is
+  an opening order, and the review says so.
+- Nothing calls this file but his taps: no loop, no timer, no rule. A
+  test holds the package to that.
+- The exchange has refused orders from a server address before (HTTP 403,
+  "looks like a VPN": 09-05, 09-10, 09-12). A new deployment gets a new
+  address. The page says so when it happens.
+
+### The measured totals across a deploy
+
+`recorder/handover.py`. At a deploy the new copy of the server starts
+while the old one still answers at the page's address, so the new copy
+asks the old one for what "My orders" has measured, before it opens its
+own port: a GET signed with the page key (the key itself is not sent),
+one try, eight seconds. It is off until `RECORDER_SELF_URL` holds the
+page's address, and it works from the deploy after the one that brings
+it. Without it, a new deployment starts the totals again.
 
 ### The phone widget's summary
 

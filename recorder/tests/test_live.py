@@ -195,12 +195,14 @@ class Port(unittest.TestCase):
         with mock.patch.dict(os.environ, keys, clear=True):
             self.assertEqual(sorted(launcher.children()), ["lite", "recorder"])   # as before
 
-    def test_the_live_page_has_no_path_to_an_order(self):
+    def test_the_live_page_never_speaks_to_the_exchange(self):
+        """An order tap goes to recorder/orders.py (tests/test_orders.py);
+        the page and its server know no address of the exchange."""
         for name in ("live.py", "live.html"):
             with open(os.path.join(main.HERE, name), encoding="utf-8") as f:
                 text = f.read()
             for word in ("/v1/order", "v3.orders", "OrderDesk", "from v3", "import v3", "from lite",
-                         "/v1/account", "/v1/portfolio", "requests.", "method: 'POST'", 'method: "POST"'):
+                         "/v1/account", "/v1/portfolio", "requests.", "api.polymarket"):
                 self.assertNotIn(word, text, f"{name} mentions {word}")
 
 
@@ -215,7 +217,7 @@ class EndToEnd(unittest.IsolatedAsyncioTestCase):
             f.write("\n".join(markets) + "\n")
         async with websockets.serve(standin.handler, "127.0.0.1", 0) as server:
             port = server.sockets[0].getsockname()[1]
-            env = {"POLYMARKET_KEY_ID": "key-1", "POLYMARKET_SECRET_KEY": secret,
+            env = {"RECORDER_REFILL": "0", "POLYMARKET_KEY_ID": "key-1", "POLYMARKET_SECRET_KEY": secret,
                    "RECORDER_DIR": os.path.join(tmp, "out"), "RECORDER_CHUNK_S": "1",
                    "RECORDER_REST_S": "0", "RECORDER_WS_URL": f"ws://127.0.0.1:{port}",
                    "RECORDER_MARKETS_FILE": os.path.join(tmp, "markets.txt"),
@@ -270,7 +272,7 @@ class EndToEnd(unittest.IsolatedAsyncioTestCase):
             free = s.getsockname()[1]
         async with websockets.serve(standin.handler, "127.0.0.1", 0) as server:
             port = server.sockets[0].getsockname()[1]
-            env = {"POLYMARKET_KEY_ID": "key-1", "POLYMARKET_SECRET_KEY": secret,
+            env = {"RECORDER_REFILL": "0", "POLYMARKET_KEY_ID": "key-1", "POLYMARKET_SECRET_KEY": secret,
                    "RECORDER_DIR": os.path.join(tmp, "out"), "RECORDER_CHUNK_S": "1",
                    "RECORDER_REST_S": "0", "RECORDER_WS_URL": f"ws://127.0.0.1:{port}",
                    "RECORDER_MARKETS_FILE": os.path.join(tmp, "markets.txt"),

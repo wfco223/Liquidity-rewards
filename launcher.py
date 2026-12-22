@@ -68,9 +68,9 @@ def children() -> dict[str, list[str]]:
         procs["3.0"] = [sys.executable, "-u", "-m", "v3.main"]
     if recorder_wanted():
         # the market recorder (owner, 2026-12-20): its own process, so a
-        # fault in it cannot touch the app. READ-ONLY — it has no code
-        # path to an order (recorder/main.py)
-        print("launcher: the recorder — read-only market data", flush=True)
+        # fault in it cannot touch the app. It only reads by itself; an order
+        # from its page is a tap of the owner (recorder/orders.py)
+        print("launcher: the recorder — market data", flush=True)
         procs["recorder"] = [sys.executable, "-u", "-m", "recorder.main"]
     return procs
 
@@ -96,8 +96,8 @@ def app_choice() -> str:
     """Which app serves the page: APP=lite|v3|recorder in the environment
     wins; otherwise the simple app when the marker file lite/ACTIVE ships
     in the image, else 3.0. Switching back is deleting that one file on
-    main and deploying. APP=recorder starts neither: the read-only
-    recorder is then the one program and serves its own live page."""
+    main and deploying. APP=recorder starts neither: the recorder is
+    then the one program and serves its own live page."""
     want = os.environ.get("APP", "").strip().lower()
     if want in ("lite", "v3", "recorder"):
         return want

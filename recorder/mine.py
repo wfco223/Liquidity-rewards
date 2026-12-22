@@ -91,6 +91,12 @@ def num(v) -> float:
 
 
 NO_PRICE = "the price of this order was not read - not scored"
+# after a cancel from the page (recorder/orders.py) the exchange's list can
+# show the order for some minutes more: it is not measured any more, and
+# the page says so. Still listed after this long, it counts as resting again
+CANCEL_LAG_S = 600.0
+CANCEL_SENT = "cancel sent - the exchange still lists it"
+CHANGED_LATELY_S = 120.0
 
 
 def order_of(o: dict) -> dict | None:
@@ -110,6 +116,11 @@ def order_of(o: dict) -> dict | None:
         return None
     return {"id": oid, "s": slug, "side": side, "price": num(o.get("price")), "qty": qty,
             "intent": intent.replace("ORDER_INTENT_", ""), "created": str(o.get("createTime") or "")}
+
+
+def leaving(rec: dict, now: float) -> bool:
+    """His cancel of this order was taken by the exchange not long ago."""
+    return now - (rec.get("cancel_ms") or 0) / 1000.0 < CANCEL_LAG_S
 
 
 class Account:
@@ -221,7 +232,7 @@ class Mine:
                 touched.add(r["s"])
         for oid in [k for k in self.orders if k not in seen]:
             rec = self.orders.pop(oid)
-            self._event(ms, "left", rec)
+            self._event(ms, "cancelled" if leaving(rec, now) else "left", rec)
             self.done.append({k: rec.get(k) for k in ("id", "s", "side", "price", "qty", "first_ms",
                                                       "earned", "life_s", "pred", "found")}
                              | {"left_ms": ms})
@@ -235,6 +246,37 @@ class Mine:
                 self._reprice(slug, now)
             else:
                 self.mark.pop(slug, None)
+
+    # -- what the page's order taps tell the tracker (recorder/orders.py) ------
+    def cancel_sent(self, order_id: str, now: float) -> None:
+        """His tap cancelled this order and the exchange took the cancel.
+        It is added up to now and measured no more, listed or not."""
+        rec = self.orders.get(order_id)
+        if rec is None:
+            return
+        self._accrue(rec["s"], now)
+        rec["cancel_ms"] = int(now * 1000)
+        self._reprice(rec["s"], now)
+
+    def tapped(self, slug: str, side: str, price: float, qty: float, note: str, now: float) -> None:
+        """An order tap that did not end as a resting order: kept in the
+        list of changes with the answer in words. (One that rests shows
+        itself, as "placed", at the next read of the open list.)"""
+        self.events.append({"ms": int(now * 1000), "kind": "tap", "id": "", "s": slug, "side": side,
+                            "price": price, "qty": qty, "est_day": 0.0, "earned": 0.0, "was": "",
+                            "note": str(note)[:300]})
+
+    def changed_ago(self, slug: str, now: float) -> float | None:
+        """Seconds since an order of his in this market last left the list
+        or changed its size, when that is under two minutes and was not
+        his own cancel: the exchange's position can be behind that."""
+        for e in reversed(self.events):
+            ago = now - e["ms"] / 1000.0
+            if ago > CHANGED_LATELY_S:
+                return None
+            if e["s"] == slug and e["kind"] in ("left", "changed"):
+                return max(ago, 0.0)
+        return None
 
     def _event(self, ms: int, kind: str, rec: dict, was: str = "") -> None:
         self.events.append({"ms": ms, "kind": kind, "id": rec["id"], "s": rec["s"],
@@ -258,6 +300,8 @@ class Mine:
         dt = now - last
         hour = str(int(now // 3600 * 3600))
         for rec in self.by_market.get(slug, ()):
+            if leaving(rec, now):
+                continue
             rec["life_s"] = rec.get("life_s", 0.0) + dt
             if rec["est_day"] > 0:
                 usd = rec["est_day"] * dt / 86400.0
@@ -280,9 +324,11 @@ class Mine:
         # an order whose price was not read is never scored: a price of 0
         # would put it behind every other order and call that a result
         for rec in recs:
-            if not 0 < rec["price"] < 1:
+            if leaving(rec, now):
+                rec.update(est_day=0.0, share=0.0, pays=False, why=CANCEL_SENT)
+            elif not 0 < rec["price"] < 1:
                 rec.update(est_day=0.0, share=0.0, pays=False, why=NO_PRICE)
-        recs = [rec for rec in recs if 0 < rec["price"] < 1]
+        recs = [rec for rec in recs if 0 < rec["price"] < 1 and not leaving(rec, now)]
         got = own_estimates(self.live.books.bids[slug], self.live.books.asks.get(slug) or {},
                             tick, term, recs)
         for rec, g in zip(recs, got):
@@ -417,6 +463,7 @@ class Mine:
                    "earned": round(rec["earned"], 6), "paid_s": round(rec["paid_s"]),
                    "life_s": round(rec.get("life_s") or 0.0), "pred": rec.get("pred") or {},
                    "found": bool(rec.get("found")),
+                   "cancel_ms": rec["cancel_ms"] if leaving(rec, now) else 0,
                    "avg_day": (round(rec["earned"] / rec["life_s"] * 86400.0, 4)
                                if (rec.get("life_s") or 0.0) >= 60 else None)}
             term = self.terms.by_slug.get(slug)
