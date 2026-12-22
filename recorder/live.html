@@ -230,7 +230,7 @@
       "Measured" is the reward arithmetic on the order book as it was, added up at each change of the book while the order rests. A day is 00:00 to 24:00 UTC (7 PM to 7 PM Eastern Time).
       "Paid" is the exchange's own payout row for that market and day. The exchange posts it later, market by market.
       "Filled" comes from the trade record of the exchange. "Left the list" means that the order was cancelled outside this page, or that the exchange removed it.
-      This history is kept on the server only. <span id="mkeep">A new deployment starts it again.</span>
+      <span id="mkeep">This history is kept on the server only. A new deployment starts it again.</span>
     </footer>
   </section>
 
@@ -360,6 +360,7 @@
     if (m.listed != null) parts.push((m.heard || 0) + ' of ' + m.listed + ' markets');
     parts.push((d.totals.per_min || 0).toLocaleString('en-US') + ' changes/min');
     if (lag.p50 != null) parts.push('delay ' + (Math.abs(lag.p50) < 10000 ? Math.round(lag.p50) + ' ms' : Math.round(lag.p50 / 1000).toLocaleString('en-US') + ' s'));
+    if (st.store && st.store.saved_ms) parts.push('saved ' + clock(st.store.saved_ms));
     $('sub').textContent = parts.join(' · ');
     $('sub').hidden = S.tab !== 'live';          // the recorder's own numbers: on the Live tab only
     var notes = [];
@@ -370,9 +371,11 @@
     if (st.trade_check && st.trade_check.differ) notes.push(st.trade_check.differ + ' trade checks differ');
     if (d.open) notes.push('No key is set: the page is open to each person who has the address.');
     if (st.orders && st.orders.note) notes.push(st.orders.note);
+    if (st.store && st.store.note) notes.push(st.store.note);
     ordersOn(st.orders);
-    $('mkeep').textContent = st.handover && st.handover.state !== 'off' ? 'At a new deployment the new copy of the server takes it from the old copy.'
-      : 'A new deployment starts it again.';
+    $('mkeep').textContent = st.store && st.store.on ? 'This history is saved in your private store each hour.'
+      : 'This history is kept on the server only. ' + (st.handover && st.handover.state !== 'off'
+        ? 'At a new deployment the new copy of the server takes it from the old copy.' : 'A new deployment starts it again.');
     $('note').hidden = !notes.length;
     $('note').textContent = notes.join(' · ');
     $('tcount').textContent = d.totals.trades.toLocaleString('en-US') + ' since the start';

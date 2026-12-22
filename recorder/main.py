@@ -38,6 +38,9 @@ Settings (environment; every one has a default):
                         "where to rest" tab then has nothing to show)
   RECORDER_REFILL       0 = do not read the last six hours back from the
                         recorded files after a start (recorder/refill.py)
+  RECORDER_POOLS        0 = do not keep the reward list over time
+                        (recorder/pools.py). It is kept where the files go to
+                        GitHub; 1 = keep it in RECORDER_DIR too
   RECORDER_VALUE        0 = no expected value, only the reward (the numbers of
                         recorder/value.py; newer ones are looked for on the
                         data branch once an hour)
@@ -47,6 +50,9 @@ Settings (environment; every one has a default):
   RECORDER_ORDERS       0 = the page cannot place or cancel orders. Else it
                         can, by the owner's taps, where the page also reads
                         his orders (recorder/orders.py)
+  DATA_REPO, DATA_TOKEN the owner's private repository, and a key that can
+                        write to it: the files go there, with his own orders
+                        (recorder/private.py). Both or neither
 """
 
 from __future__ import annotations
@@ -65,8 +71,9 @@ from .core import Recorder
 from .live import Live, Server, port_from
 from .mine import EARNINGS_EVERY_S, MINE_EVERY_S, Account, Mine, leaving, utc_day
 from .sink import Chunk, GitHubStore, LocalStore, Spool, iso
+from .small import SmallChunk
 from .spots import PAST_EVERY_S, WINDOWS, Past, levels_of, new_order, pair_of, rows as spot_rows
-from . import drops, handover, refill, shares, summary, value
+from . import drops, handover, pools, private, refill, shares, summary, value
 from .terms import HOST as TERMS_HOST, Terms
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -74,6 +81,7 @@ WS_URL = "wss://api.polymarket.us/v1/ws/markets"
 WS_PATH = "/v1/ws/markets"
 GATEWAY = "https://gateway.polymarket.us"
 GH_API = "https://api.github.com"
+RAW_HOST = "https://raw.githubusercontent.com"
 # the exchange's own limits: 100 markets a subscription (its docs), ten
 # subscriptions a connection (found 2026-09-25, v3/ws.py). Books and
 # trades are one subscription each, so a connection carries 500 markets.
@@ -84,9 +92,10 @@ MARKETS_REFRESH_S = 600.0
 RECONNECT_MIN_S, RECONNECT_MAX_S = 5.0, 60.0
 TERMS_EVERY_S = 1800.0
 TERMS_LIST_EVERY_S = 6 * 3600.0
-VALUE_HOST = "https://raw.githubusercontent.com"
+POOLS_EVERY_S, POOLS_AGAIN_S = 1800.0, 300.0      # the reward list, kept over time; and after a read that failed
 VALUE_PATH = "model/fills.json"      # on the data branch (recorder/fills.py writes it)
 VALUE_EVERY_S = 3600.0
+LOCAL_KEEP_S = 2 * 86400.0           # files on the server's own disk, when they go nowhere else
 EARLY_CUT_BYTES = 8 * 1024 * 1024
 FIRST_STATUS_S = 60.0
 SILENT_AFTER_S = 300.0
@@ -177,13 +186,26 @@ class Runner:
         self.gateway = env.get("RECORDER_GATEWAY", GATEWAY)
         self.markets_file = env.get("RECORDER_MARKETS_FILE",
                                     os.path.join(HERE, "markets.txt"))
+        # his private store (recorder/private.py), when the settings name one
+        repo, key, self.store_say = private.settings(env)
         if store is None:
-            if env.get("RECORDER_DIR") or not self.token:
-                store = LocalStore(env.get("RECORDER_DIR") or "/tmp/recorder")
+            if repo:
+                store = private.PrivateStore(repo, key)
+            elif env.get("RECORDER_DIR"):
+                store = LocalStore(env["RECORDER_DIR"])
+            elif not self.token:
+                store = LocalStore("/tmp/recorder", LOCAL_KEEP_S)
             else:
                 store = GitHubStore(self.repo, self.token,
                                     env.get("RECORDER_BRANCH", "recorder-data"))
+        self.private = store if isinstance(store, private.PrivateStore) else None
         self.spool = Spool(store)
+        self.over: dict[str, bytes] = {}      # files there that are written again and again, to be sent
+        self.kept_at = 0.0                    # when his own part was last made ready for it
+        self.own_hours = private.Hours()
+        # the reward list over time (recorder/pools.py), where the files are kept
+        self.pools_on = env.get("RECORDER_POOLS", "1" if isinstance(store, GitHubStore) else "0") == "1"
+        self.pools_say = {"read": "", "markets": 0, "files": 0, "last_file": "", "error": ""}
         self.rec = Recorder()
         self.boot = format(int(time.time()), "x")
         self.started = time.time()
@@ -203,7 +225,8 @@ class Runner:
         self.verified: set[str] = set()
         self.bad: set[str] = set()
         self.verify_needed = False
-        self.chunk = Chunk(self.boot, self.seq, self.started, 0)
+        self.chunk = self._new_chunk(self.started, 0)
+        self.counts = private.Counts(self.boot, self.started) if self.private and env.get("RECORDER_VALUE", "1") != "0" else None
         # the live page's view, built from the same lines the files get
         self.live = Live(self.boot)
         self.http = None
@@ -240,9 +263,27 @@ class Runner:
         self.stop = asyncio.Event()
         self._upload_lock = asyncio.Lock()
 
+    def _new_chunk(self, start: float, markets: int) -> Chunk:
+        return (Chunk if self.private is None else SmallChunk)(self.boot, self.seq, start, markets)
+
     # -- the market list -----------------------------------------------------
 
     def _read_markets(self) -> tuple[list[str], str]:
+        if self.private is not None and not self.token and not self.env.get("RECORDER_MARKETS_FILE"):
+            # the server records alone: the list on main counts with no new deployment
+            try:
+                import requests
+                r = requests.get(f"{RAW_HOST}/{self.repo}/main/recorder/markets.txt", timeout=30)
+                got = parse_markets(r.text) if r.status_code == 200 else []
+                if got:
+                    return got, "main"
+                why = f"HTTP {r.status_code}"
+            except Exception as e:  # noqa: BLE001 — the shipped copy carries on
+                why = type(e).__name__
+            if self.markets_from == "main":
+                return self.markets, "main"       # the list in hand is newer than the one in the image
+            if not self.markets_from:
+                self._err(f"market list on main: {why}")
         if self.token and not self.env.get("RECORDER_MARKETS_LOCAL"):
             try:
                 import requests
@@ -264,6 +305,12 @@ class Runner:
             self._err(f"market list in the image: {e}")
             return [], "none"
 
+    def _forget_all_but(self, markets: list[str]) -> None:
+        self.rec.forget(set(markets))
+        self.live.forget(set(markets))
+        if self.counts is not None:
+            self.counts.forget(set(markets))
+
     async def markets_loop(self) -> None:
         while not self.stop.is_set():
             got, where = await asyncio.to_thread(self._read_markets)
@@ -271,8 +318,7 @@ class Runner:
             if got and got != self.markets:
                 was = len(self.markets)
                 self.markets, self.markets_from = got, where
-                self.rec.forget(set(got))
-                self.live.forget(set(got))
+                self._forget_all_but(got)
                 self.generation += 1
                 say(f"market list from {where}: {len(got)} markets (was {was})")
             await self._sleep(MARKETS_REFRESH_S)
@@ -340,6 +386,8 @@ class Runner:
             return
         self.chunk.add(lines)
         self.live.apply(lines)
+        if self.counts is not None:
+            self.counts.lines(lines)
         for line in lines:
             if line["t"] == "e":
                 self.verify_needed = True
@@ -393,8 +441,7 @@ class Runner:
             if found:
                 self.bad |= found
                 self.markets = [s for s in self.markets if s not in self.bad]
-                self.rec.forget(set(self.markets))
-                self.live.forget(set(self.markets))
+                self._forget_all_but(self.markets)
                 self.generation += 1
                 self._err(f"{len(found)} listed markets are unknown to the exchange "
                           f"and were dropped: {', '.join(sorted(found)[:8])}")
@@ -443,21 +490,59 @@ class Runner:
 
     # -- files ---------------------------------------------------------------
 
-    def cut(self) -> None:
+    def cut(self, last: bool = False) -> None:
         """Close the file being written and start the next, which opens
         with every book as it stands. No await in here: nothing can
         arrive between the trailer and the checkpoint."""
         now = time.time()
+        if last or int(now // 3600) != int(self.kept_at // 3600):
+            self.keep(now)
         path, data = self.chunk.cut(now, dict(self.rec.counts))
         self.spool.add(path, data)
         self.cuts += 1
         self.seq += 1
         self.rec.new_file()
-        self.chunk = Chunk(self.boot, self.seq, now, len(self.markets))
+        self.chunk = self._new_chunk(now, len(self.markets))
         self.chunk.add(self.rec.checkpoint(time.time_ns()))
+
+    def keep(self, now: float) -> None:
+        """His own orders and the fill numbers, made ready for his private
+        store: at the start, each hour and at the stop. Without that store
+        nothing. No await in here, so that all of it is of one moment."""
+        if self.private is None:
+            return
+        try:
+            if self.mine is not None and self.mine.read_at:
+                self.over[private.STATE] = private.state_file(self.mine, now, self.boot)     # first: a stop has little time
+                self.spool.add(*self.own_hours.file(self.mine, now, self.boot))
+            if self.counts is not None:
+                self.over.update(self.counts.files(now))
+        except Exception as e:  # noqa: BLE001 — the record of the markets goes on
+            self._err(f"private store: {type(e).__name__}: {e}")
+        self.kept_at = now
+
+    def _write_over(self) -> None:
+        """Send what is written again and again; what fails is sent with
+        the next files, or its next version in its place."""
+        for path, data in list(self.over.items()):
+            try:
+                self.private.overwrite(path, data)
+            except Exception as e:  # noqa: BLE001 — the page says it too (PrivateStore.trouble)
+                self._err(f"private store: {e}")
+                return
+            if self.over.get(path) is data:
+                del self.over[path]
+
+    def store_view(self) -> dict:
+        """What the Live tab says about his private store."""
+        if self.private is None:
+            return {"on": False, "note": self.store_say, "saved_ms": 0}
+        return {"on": True, "note": self.private.trouble(time.time()), "saved_ms": int(self.spool.last_ok_at * 1000)}
 
     async def upload(self) -> None:
         async with self._upload_lock:
+            if self.over:
+                await asyncio.to_thread(self._write_over)
             sent = await asyncio.to_thread(self.spool.drain)
             if self.spool.waiting:
                 self._err(f"upload: {self.spool.last_error}")
@@ -480,6 +565,7 @@ class Runner:
                     break
                 if first_status and time.time() >= first_status:
                     first_status = 0.0
+                    self.keep(time.time())
                     await self.upload()
                 await self._sleep(min(1.0, max(boundary - time.time(), 0.05)))
             if self.stop.is_set():
@@ -517,6 +603,8 @@ class Runner:
             "trade_check": self.rec.tally.report(),
             "rest_check": dict(self.rest),
             "files": self.spool.report(),
+            "reward_list": dict(self.pools_say) if self.pools_on else "off",
+            "store": self.store_view(),
             "errors": self.errors[-10:],
         }
 
@@ -525,7 +613,7 @@ class Runner:
         full = self.status()
         out = {k: full[k] for k in ("written", "started", "uptime_hours", "markets",
                                     "connections", "last_frame_age_s", "lag_ms",
-                                    "trade_check", "rest_check", "files")}
+                                    "trade_check", "rest_check", "files", "store")}
         out["refill"] = dict(self.refill)
         out["handover"] = dict(self.handover)
         out["orders"] = dict(self.orders_say)
@@ -559,6 +647,30 @@ class Runner:
                    and generation == self.generation):
                 await self._sleep(5.0)
                 waited += 5.0
+
+    async def pools_loop(self) -> None:
+        """The whole politics reward list every POOLS_EVERY_S, written down
+        when a run starts and each time it changed (recorder/pools.py).
+        Public reads, no key; the file goes out with the next upload."""
+        listed, kept, say_ = Terms(host=self.terms.host), None, self.pools_say
+        while not self.stop.is_set():
+            wait = POOLS_EVERY_S
+            try:
+                got = pools.listing(await asyncio.to_thread(listed.list_rows))
+                if not got:
+                    raise RuntimeError("the list came back empty")
+                now = time.time()
+                say_.update(read=iso(now), markets=pools.count(got), error="")
+                if got != kept:
+                    path, data = pools.file_of(got, now)
+                    self.spool.add(path, data)
+                    say_.update(files=say_["files"] + 1, last_file=path)
+                    kept = got
+            except Exception as e:  # noqa: BLE001 — tried again; the record goes on
+                say_["error"] = f"{type(e).__name__}: {e}"[:200]
+                self._err(f"reward list, to keep: {say_['error']}")
+                wait = POOLS_AGAIN_S
+            await self._sleep(wait)
 
     async def mine_loop(self) -> None:
         """The account's open orders every MINE_EVERY_S, the trade record
@@ -690,7 +802,21 @@ class Runner:
     async def take_handover(self) -> None:
         """Before this copy opens its port: when its own disk had nothing,
         ask the page's address for the kept state. At a deploy the old
-        copy still answers there. One try, eight seconds."""
+        copy still answers there. One try, eight seconds. With no old copy
+        to ask, the last state in his private store, when there is one."""
+        await self._ask_old_copy()
+        if self.private is None or self.handover["state"] in ("taken", "not needed") or not self.mine.empty():
+            return
+        got, note = await asyncio.to_thread(private.restore, self.private.twin(), time.time())
+        if got is not None and self.mine.take_state(got["state"]):
+            self.mine.save(time.time())
+            self.handover = {"state": "taken", "note": "from the private store", "from_boot": str(got.get("boot", ""))[:16],
+                             "at_ms": int(got["at_ms"]), "orders": len(self.mine.orders), "hours": len(self.mine.covered)}
+        else:
+            self.handover = {"state": "none", "note": f"{self.handover['note']}; private store: {note or 'the state was not usable'}"}
+        say(f"private store: {self.handover['state']} — {self.handover['note']}")
+
+    async def _ask_old_copy(self) -> None:
         url = self.env.get("RECORDER_SELF_URL", "")
         if not url:
             self.handover = {"state": "off", "note": "no page address in the settings"}
@@ -722,6 +848,8 @@ class Runner:
             await self._sleep(2.0)
         source = refill.Source(self.repo, self.env.get("RECORDER_BRANCH", "recorder-data"),
                                token=self.token)
+        if self.private is not None:
+            source = refill.Both(private.Files(self.private.twin()), source)
         for attempt in range(3):
             if self.stop.is_set():
                 return
@@ -752,18 +880,39 @@ class Runner:
     async def value_loop(self) -> None:
         """Newer numbers for the expected value, looked for on the public
         data branch once an hour. Read-only, no key. A file that is not
-        there, is older or is not in order changes nothing."""
+        there, is older or is not in order changes nothing. With a private
+        store the server counts its own (recorder/private.py, Counts), and
+        takes those once there are as many hours of them."""
         source = refill.Source(self.repo)
-        url = f"{VALUE_HOST}/{self.repo}/{self.env.get('RECORDER_BRANCH', 'recorder-data')}/{VALUE_PATH}"
+        url = f"{RAW_HOST}/{self.repo}/{self.env.get('RECORDER_BRANCH', 'recorder-data')}/{VALUE_PATH}"
+        shared, looks = self.value, 0
+
+        def use(new, where: str) -> None:
+            self.value, self.value_say = new, {"from": where, "error": ""}
+            self._spots_cache.clear()
+            self._widget_cache = None
+
         while not self.stop.is_set():
             try:
                 new = value.Value(json.loads(await asyncio.to_thread(source.get, url)))
-                if self.value is None or new.about["made_ms"] > self.value.about["made_ms"]:
-                    self.value, self.value_say = new, {"from": "the data branch", "error": ""}
-                    self._spots_cache.clear()
-                    self._widget_cache = None
+                if shared is None or new.about["made_ms"] > shared.about["made_ms"]:
+                    shared = new
+                    if self.value_say["from"] != "the private store":
+                        use(new, "the data branch")
             except Exception as e:  # noqa: BLE001 — the numbers in hand stand
                 self.value_say = {**self.value_say, "error": f"{type(e).__name__}: {e}"[:200]}
+            if self.counts is not None:
+                try:
+                    if looks < 2:             # what was counted before this start; the old copy can still add to it
+                        self.counts.take(await asyncio.to_thread(private.read_parts, self.private.twin(), time.time()))
+                        looks += 1
+                    got = self.counts.numbers(time.time())
+                    if private.own_is_better(got, shared.about if shared else None, time.time()):
+                        use(value.Value(got), "the private store")
+                    elif self.value_say["from"] == "the private store" and shared is not None:
+                        use(shared, "the data branch")
+                except Exception as e:  # noqa: BLE001 — the numbers in hand stand
+                    self.value_say = {**self.value_say, "error": f"{type(e).__name__}: {e}"[:200]}
             await self._sleep(VALUE_EVERY_S)
 
     def value_view(self) -> dict | None:
@@ -963,6 +1112,8 @@ class Runner:
                  asyncio.create_task(self.rest_loop()),
                  asyncio.create_task(self.verify_loop())]
         tasks += [asyncio.create_task(self.socket_loop(i)) for i in range(MAX_CONNS)]
+        if self.pools_on:
+            tasks.append(asyncio.create_task(self.pools_loop()))
         port = port_from(self.env)
         if port:
             try:
@@ -1008,7 +1159,7 @@ class Runner:
         await asyncio.wait(tasks, timeout=8)
         for t in tasks:
             t.cancel()
-        self.cut()
+        self.cut(last=True)
         try:
             await asyncio.wait_for(self.upload(), timeout=30)
         except asyncio.TimeoutError:

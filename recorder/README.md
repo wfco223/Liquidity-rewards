@@ -11,8 +11,10 @@ the page").
 
 | What | Where |
 |---|---|
-| The watch list | `recorder/markets.txt` on `main`. Edit it on a phone; the recorder re-reads it every ten minutes. No deploy. |
+| The watch list | `recorder/markets.txt` on `main`. Edit it on a phone; the recorder re-reads it every ten minutes. No deploy. (The server with the page does this only with the private store; without it, it uses the list that was deployed.) |
 | The data | branch `recorder-data`, `rec/<date>/<time>-<boot>-<number>.jsonl.gz`, one file every 15 minutes |
+| The data, and the owner's own orders | his private repository, when the settings name one (see "The private store") |
+| The reward terms over time | `terms/<date>/<time>.json.gz` on branch `recorder-data` (see "The reward list over time") |
 | Its health | `status.json` on branch `recorder-data`, rewritten with every file |
 | The fill numbers | `model/fills.json` on branch `recorder-data`, made again after each recorder run (see "The expected value") |
 | On / off | the file `recorder/ACTIVE` (delete it and deploy to stop), or `RECORDER=0` in the app's settings |
@@ -205,7 +207,8 @@ in this order when it opens, and so is the phone widget's "Not in" list.
   `recorder_run.yml` does it at the end of each run from the last 7 days,
   and saves them on the data branch. The server looks there once an hour;
   until it finds newer ones it uses `recorder/fills.json`, shipped with the
-  code. `RECORDER_VALUE=0` turns the EV off.
+  code. With the private store the server counts them itself, while the
+  lines come, and needs no run. `RECORDER_VALUE=0` turns the EV off.
 
 ### The "My orders" tab
 
@@ -250,9 +253,9 @@ to those five.
   beside the estimate: paid, estimate, and paid ÷ estimate over the
   markets posted so far. A day is 00:00-24:00 UTC, an assumption until a
   paid day confirms it.
-- Nothing of this goes to GitHub (the repository is public). The state is
-  a file on the container's disk; see "The measured totals across a
-  deploy".
+- Nothing of this goes to the repository of the code, which is public. The
+  state is a file on the container's disk (see "The measured totals across a
+  deploy"), and, when he has one, in his private store.
 
 ### The "Shares" tab
 
@@ -393,7 +396,54 @@ asks the old one for what "My orders" has measured, before it opens its
 own port: a GET signed with the page key (the key itself is not sent),
 one try, eight seconds. It is off until `RECORDER_SELF_URL` holds the
 page's address, and it works from the deploy after the one that brings
-it. Without it, a new deployment starts the totals again.
+it. Without it, a new deployment starts the totals again. With the private
+store there is a second way: when no old copy answers (a crash, a restart
+by the platform), the new copy goes on from the last state that was saved
+there, an hour old at most.
+
+### The private store
+
+Owner, 2026-12-22, about the plan for later: "most of the data that will be
+relevant to future plans will be generated in the future. We're just
+starting. We want to be ready." And to a private place for it: "Go ahead".
+
+`recorder/private.py`. It is on when both settings are there, and without
+them nothing changes:
+
+- `DATA_REPO`: the name of a private GitHub repository of his.
+- `DATA_TOKEN`: a fine-grained key for that one repository, with Contents:
+  Read and write. It goes to api.github.com and to no other address, and is
+  in no file, no log line and no answer of the page.
+
+What the server then saves there, on its main branch:
+
+| File | What | When |
+|---|---|---|
+| `rec/<date>/<time>-<boot>-<number>.jsonl.xz` | books and trades, in the small format (see "The file format"): about 9 MB a day in place of 28 | every 15 minutes |
+| `terms/<date>/<time>.json.gz` | the reward list | when it changed |
+| `mine/<date>/<time>.json.gz` | his orders: what rests and what each earns, what left, the trades, the measured dollars, the payouts, his shares and free money | each hour, and at the stop |
+| `mine/state.json` | all that "My orders" knows, to start again from | each hour, and at the stop |
+| `model/parts/<date>-<boot>.json` | the paper orders of one day ("The expected value"), as plain sums | each hour, and at the stop |
+| `status.json` | the last report | every 15 minutes |
+
+- **Nothing goes there while the repository is public.** GitHub is asked
+  right before each write. The files then wait, and the Live tab says why.
+  The repository of the code is never taken as the store.
+- The Live tab shows when a file was last saved, or what is wrong: the key
+  is not accepted or ends soon, the name is wrong, the key cannot write, the
+  repository is public or almost full (4 of the 5 GB that GitHub asks to
+  stay under: about a year; then a second repository and its name in
+  `DATA_REPO`). Files that could not go wait in memory, and go later.
+  `/widget.json` has only `store` (off, ok, problem) and `saved_ms`.
+- Of the same order, trade or hour in two files of `mine/`, the later file
+  is right: each file goes one hour back over the one before it, and the
+  first one after a start has all.
+- The averages after a restart come from these files, and from the public
+  ones only for the time before the first of them.
+- The fill numbers of the last 7 days are the sums of `model/parts` and of
+  the day that runs. They take the place of those of the 6-hour runs when
+  they have as many hours, or when nobody has made those new for two days.
+- With it the server does all that the 6-hour runs do, so these can end.
 
 ### The phone widget's summary
 
@@ -427,6 +477,25 @@ uses the reward terms of now for the whole span. Public market data
 only; nothing about the account. `RECORDER_REFILL=0` turns it off. The
 live status carries `refill` (state, files, minutes, gaps, error).
 
+### The reward list over time
+
+Owner, 2026-12-22, about the plan for later: "most of the data that will be
+relevant to future plans will be generated in the future. We're just
+starting. We want to be ready."
+
+The exchange's reward list shows the terms of now and nothing of before,
+and the exchange changes them every few weeks. The recorded books say how
+many shares rested; without the pool of that day they do not say what a
+share earned. So each recorder run on GitHub also reads the whole politics
+list every 30 minutes (`recorder/pools.py`; public, no key) and writes it
+down when the run starts and each time something in it changed: every
+market with a paying program, watched or not, under its terms (program,
+pool, Target Size, discount, Max Spread, start) and by the exchange's
+subcategory. A list that was not read to its end is never written. Economic
+data markets are left out. `pools.read_file(bytes)` gives {market: terms}
+back. The server with the page does the same when it has the private store.
+`RECORDER_POOLS=0` turns it off.
+
 ## Reading status.json
 
 - `markets.heard` of `markets.listed`: how many markets have sent a book.
@@ -441,6 +510,9 @@ live status carries `refill` (state, files, minutes, gaps, error).
 - `rest_check`: books read over REST and compared with the feed.
   `same_version_differ` should be 0.
 - `files.files_waiting`: files not yet uploaded. `files_lost` should be 0.
+- `reward_list`: when the reward list was last read, how many markets it
+  had, and how many files of it this run wrote; `error` should be empty.
+- `store`: his private store; `note` should be empty.
 
 ## The file format
 
@@ -460,8 +532,17 @@ One JSON object a line (`recorder/core.py` has the full list):
   exchange's own time. Prices and sizes are the exchange's own decimals
   as text.
 
+The small format (`"v":2` in the header, `.jsonl.xz`, `recorder/small.py`)
+is what goes to the private store. It has the same lines, less what is not
+needed later: the changes of one market within one second are one `d` line
+with the sizes at the end of it, but none goes over a trade of that market;
+there is no `rf` line, no `n`, and no `x` on books. At the end of each
+second the books are the same as in the first format, and on the first 36
+hours of files the paper orders gave the same fill numbers.
+
 `python -m recorder.replay FILES...` rebuilds the books and prints a
-summary for each market.
+summary for each market. It takes both formats, and so do `fills` and
+`refill`.
 
 ## Limits
 

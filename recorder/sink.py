@@ -1,8 +1,9 @@
 """Where the record goes: lines into files, files into a store.
 
 The container's disk is wiped on every deploy and restart, so a file is
-only safe once it has left the machine. The store is a branch of the
-GitHub repository (the token the app already holds), kept apart from
+only safe once it has left the machine. The store is the owner's private
+repository when the settings name one (recorder/private.py), else a branch
+of the GitHub repository (the token the app already holds), kept apart from
 main so the record never mixes with code and never moves the `deploy`
 branch. A file that cannot be uploaded waits in memory and is tried
 again at the next cut; if the wait grows past SPOOL_MAX_BYTES the oldest
@@ -65,10 +66,12 @@ class Chunk:
 
 
 class LocalStore:
-    """Files in a folder — for tests and for running with no token."""
+    """Files in a folder — for tests and for running with no token. With
+    `keep_s`, files older than that are taken off the disk again: nobody
+    reads them there, and the disk of a small server is not large."""
 
-    def __init__(self, root: str):
-        self.root = root
+    def __init__(self, root: str, keep_s: float = 0.0):
+        self.root, self.keep_s = root, keep_s
         self.note = f"local folder {root}"
 
     def put(self, path: str, data: bytes) -> None:
@@ -78,6 +81,23 @@ class LocalStore:
         with open(tmp, "wb") as f:
             f.write(data)
         os.replace(tmp, full)
+        if self.keep_s:
+            self._tidy(time.time() - self.keep_s)
+
+    def _tidy(self, before: float) -> None:
+        for folder, _dirs, names in os.walk(os.path.join(self.root, "rec"), topdown=False):
+            for name in names:
+                full = os.path.join(folder, name)
+                try:
+                    if os.path.getmtime(full) < before:
+                        os.remove(full)
+                except OSError:
+                    continue
+            if folder != os.path.join(self.root, "rec"):
+                try:
+                    os.rmdir(folder)          # only an empty one goes
+                except OSError:
+                    continue
 
     def put_status(self, status: dict) -> None:
         self.put("status.json", json.dumps(status, indent=1).encode())
@@ -184,6 +204,7 @@ class Spool:
         self.uploaded_bytes = 0
         self.lost: list[str] = []
         self.last_ok = ""
+        self.last_ok_at = 0.0
         self.last_error = ""
 
     def add(self, path: str, data: bytes) -> None:
@@ -207,7 +228,7 @@ class Spool:
             self.waiting.pop(0)
             self.uploaded += 1
             self.uploaded_bytes += len(data)
-            self.last_ok = path
+            self.last_ok, self.last_ok_at = path, time.time()
             sent += 1
         return sent
 
@@ -218,4 +239,4 @@ class Spool:
                 "files_waiting": len(self.waiting),
                 "bytes_waiting": sum(len(d) for _p, d in self.waiting),
                 "files_lost": len(self.lost), "lost_sample": self.lost[-5:],
-                "last_file": self.last_ok, "last_error": self.last_error}
+                "last_file": self.last_ok, "last_file_ms": int(self.last_ok_at * 1000), "last_error": self.last_error}

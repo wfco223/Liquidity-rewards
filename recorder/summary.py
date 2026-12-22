@@ -75,9 +75,13 @@ def build(status: dict, rows: list[dict], mine_view: dict | None, mine_markets: 
              if c.get("state") not in ("idle", "off")]
     live = bool(conns) and all(c.get("state") == "live" for c in conns) and age is not None and age < 60
     best = spots_not_in(rows, mine_markets)
+    store = status.get("store") or {}
     out = {"now_ms": now_ms,
            "recorder": {"live": live, "heard": markets.get("heard", 0),
-                        "listed": markets.get("listed", 0), "last_frame_age_s": age},
+                        "listed": markets.get("listed", 0), "last_frame_age_s": age,
+                        # his private store (recorder/private.py): not its name, and not what is wrong
+                        "store": "off" if not store.get("on") else "problem" if store.get("note") else "ok",
+                        "saved_ms": store.get("saved_ms") or 0},
            "spots": {"stake": STAKE, "terms": bool(terms_ok), "count": len(best),
                      "rows": best[:SPOTS],
                      "model": value},        # where the cost of fills comes from; None = the reward alone
