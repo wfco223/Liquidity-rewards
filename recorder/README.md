@@ -14,6 +14,7 @@ the page").
 | The watch list | `recorder/markets.txt` on `main`. Edit it on a phone; the recorder re-reads it every ten minutes. No deploy. |
 | The data | branch `recorder-data`, `rec/<date>/<time>-<boot>-<number>.jsonl.gz`, one file every 15 minutes |
 | Its health | `status.json` on branch `recorder-data`, rewritten with every file |
+| The fill numbers | `model/fills.json` on branch `recorder-data`, made again after each recorder run (see "The expected value") |
 | On / off | the file `recorder/ACTIVE` (delete it and deploy to stop), or `RECORDER=0` in the app's settings |
 
 ## The live page
@@ -61,7 +62,8 @@ the book stood still (`recorder/spots.py`; the same arithmetic as
   book now), the lowest and highest reading, and the part of the time it
   earned at all. After a start it is read back from the recorded files
   (see "The averages after a restart").
-- It is an estimate, not a promise: no correction factor, no fill model.
+- The reward is an estimate, not a promise, with no correction factor.
+  What fills cost is a second number (see "The expected value").
 - `RECORDER_TERMS=0` turns the reads off.
 - SHORT (owner, 2026-12-21: "there is a lot of unhelpful information.
   Remove a lot of the words"): one side at a time, Bids or Asks ("so that
@@ -74,6 +76,51 @@ the book stood still (`recorder/spots.py`; the same arithmetic as
   own or have an order in the position"): his orders on that side, the
   shares he owns, or the shares he is short. Only a page with a key has
   this.
+
+### The expected value
+
+Owner, 2026-12-21: "Is there any way to make a model of the expected value
+of the props to bring the most positive ev to the top?" The first tab is
+in this order when it opens, and so is the phone widget's "Not in" list.
+
+    EV a day = reward a day (the lower of the average and the book now)
+               - what his own order on that side then earns less
+               - fills a day x the cost of a fill
+    the cost of a fill = shares x loss a share + 0.5% of the money a day, for 3 days
+
+- The lower of the two rewards, because it was the nearest to what the
+  next hours paid (22 hours of readings, 10 start times): the first 20
+  rows then paid 94% of what the lower one said over the next 6 hours, and
+  83% of what the average said. When many shares come to a side, the
+  average says so only hours later.
+- `recorder/fills.py` counts the fills. It goes through the recorded files
+  with paper orders: $100 at the best price of each side of each market,
+  behind the shares that rest there, put out again every 3 hours. A trade
+  or an order that goes past the price fills as many shares as it had, not
+  the whole of ours. It reads only; it places nothing.
+- `recorder/value.py` does the sums. The fill rate has two parts. One is
+  the rate of the orders like this one: with a 1¢ price step, the price of
+  the order (10¢ or less, or more); with a 0.1¢ step, how many takers
+  traded there in the last 6 hours (none, 1 or 2, more; one taker's sweep
+  counts once). The other is this side's own record.
+- The loss a share is what getting out at once brings 3 hours after a
+  fill. The first guess for it is the owner's own fills of 2026 (2.1¢ a
+  share for the 2028 candidates, 1.2¢ for the midterm races). No more
+  than half of what was paid is counted.
+- What it was tested on (21 hours of 2026-12-21, five windows of 3 hours,
+  the numbers made without the window that is tested, $100 orders): the
+  first 20 of the list by reward earned $1.27 a day and lost $1.55 on
+  fills, each; the first 20 by EV earned $1.06 and lost $0.39. Orders to
+  fill in those hours: 11.7 predicted, 12.8 seen. That is few. The numbers
+  get better with each recorder run.
+- The rates come from $100 orders. At $50 they are about 10% higher, at
+  $1,000 about half: a large order is worth a little more than the page
+  says.
+- `python -m recorder.fills FOLDER --out FILE` makes the numbers. The job
+  `recorder_run.yml` does it at the end of each run from the last 7 days,
+  and saves them on the data branch. The server looks there once an hour;
+  until it finds newer ones it uses `recorder/fills.json`, shipped with the
+  code. `RECORDER_VALUE=0` turns the EV off.
 
 ### The "My orders" tab
 
@@ -206,7 +253,8 @@ could read it and offered a version with no order details: "I'd be more
 comfortable with much more being shown." It holds his resting orders
 (market, side, price, size, what each earns, the prediction), the measured
 and paid dollars per day, the notices (what filled, stopped earning or is
-gone), and the best market sides he has no order and no shares in. It
+gone), and the best market sides he has no order and no shares in, in the
+order of their expected value (`rate` is after the cost of fills). It
 never holds an order id, a key, a balance or a list of what he owns.
 `RECORDER_WIDGET=0` turns it off.
 

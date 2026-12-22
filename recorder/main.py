@@ -38,6 +38,9 @@ Settings (environment; every one has a default):
                         "where to rest" tab then has nothing to show)
   RECORDER_REFILL       0 = do not read the last six hours back from the
                         recorded files after a start (recorder/refill.py)
+  RECORDER_VALUE        0 = no expected value, only the reward (the numbers of
+                        recorder/value.py; newer ones are looked for on the
+                        data branch once an hour)
   RECORDER_SELF_URL     the page's own address: a new copy asks the old one
                         for the measured totals at a deploy. Unset = it does
                         not (recorder/handover.py)
@@ -63,7 +66,7 @@ from .live import Live, Server, port_from
 from .mine import EARNINGS_EVERY_S, MINE_EVERY_S, Account, Mine, leaving, utc_day
 from .sink import Chunk, GitHubStore, LocalStore, Spool, iso
 from .spots import PAST_EVERY_S, WINDOWS, Past, levels_of, new_order, rows as spot_rows
-from . import handover, refill, summary
+from . import handover, refill, summary, value
 from .terms import HOST as TERMS_HOST, Terms
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -81,6 +84,9 @@ MARKETS_REFRESH_S = 600.0
 RECONNECT_MIN_S, RECONNECT_MAX_S = 5.0, 60.0
 TERMS_EVERY_S = 1800.0
 TERMS_LIST_EVERY_S = 6 * 3600.0
+VALUE_HOST = "https://raw.githubusercontent.com"
+VALUE_PATH = "model/fills.json"      # on the data branch (recorder/fills.py writes it)
+VALUE_EVERY_S = 3600.0
 EARLY_CUT_BYTES = 8 * 1024 * 1024
 FIRST_STATUS_S = 60.0
 SILENT_AFTER_S = 300.0
@@ -210,6 +216,15 @@ class Runner:
         # the six hours before this start, read back once from the
         # recorded files on the public data branch (recorder/refill.py)
         self.refill = {"state": "off", "error": ""}
+        # how often orders fill and what a fill costs, for the expected
+        # value (recorder/value.py): the numbers shipped with the code,
+        # until the data branch has newer ones (value_loop)
+        self.value, self.value_say = None, {"from": "", "error": ""}
+        if env.get("RECORDER_VALUE", "1") != "0":
+            try:
+                self.value, self.value_say["from"] = value.shipped(), "the code"
+            except (OSError, ValueError) as e:
+                self.value_say["error"] = f"{type(e).__name__}: {e}"[:200]
         # the measured totals, asked of the old copy of this server at a
         # deploy (recorder/handover.py)
         self.handover = {"state": "off", "note": ""}
@@ -725,6 +740,27 @@ class Runner:
                 f"({rep['gaps']} gaps, {rep['skipped']} files not read) in {rep['seconds']}s")
             return
 
+    async def value_loop(self) -> None:
+        """Newer numbers for the expected value, looked for on the public
+        data branch once an hour. Read-only, no key. A file that is not
+        there, is older or is not in order changes nothing."""
+        source = refill.Source(self.repo)
+        url = f"{VALUE_HOST}/{self.repo}/{self.env.get('RECORDER_BRANCH', 'recorder-data')}/{VALUE_PATH}"
+        while not self.stop.is_set():
+            try:
+                new = value.Value(json.loads(await asyncio.to_thread(source.get, url)))
+                if self.value is None or new.about["made_ms"] > self.value.about["made_ms"]:
+                    self.value, self.value_say = new, {"from": "the data branch", "error": ""}
+                    self._spots_cache.clear()
+                    self._widget_cache = None
+            except Exception as e:  # noqa: BLE001 — the numbers in hand stand
+                self.value_say = {**self.value_say, "error": f"{type(e).__name__}: {e}"[:200]}
+            await self._sleep(VALUE_EVERY_S)
+
+    def value_view(self) -> dict | None:
+        """What the fill numbers in use were made from."""
+        return None if self.value is None else {**self.value.about, **self.value_say}
+
     def widget_view(self) -> dict:
         """What /widget.json answers, worked out at most once in ten
         seconds, and at once when there is a new notice (recorder/summary.py)."""
@@ -732,11 +768,11 @@ class Runner:
         news = [n["at"] for n in self.mine.notices.rows.values()] if self.mine is not None else []
         if self._widget_cache and now - self._widget_cache[0] < 10.0 and self._widget_cache[2] == news:
             return self._widget_cache[1]
-        rows = spot_rows(self.live, self.terms, summary.STAKE, 60.0, int(now * 1000), self.past)
+        rows = spot_rows(self.live, self.terms, summary.STAKE, 60.0, int(now * 1000), self.past, self.value)
         got = summary.build(self.status(), rows,
                             self.mine.view(now) if self.mine is not None else None,
                             {*self.mine.by_market, *self.mine.net} if self.mine is not None else set(),
-                            int(now * 1000), bool(self.terms.by_slug))
+                            int(now * 1000), bool(self.terms.by_slug), self.value_view())
         self._widget_cache = (now, got, news)
         return got
 
@@ -751,14 +787,17 @@ class Runner:
         got = {"now_ms": int(now * 1000), "stake": stake, "window_min": window_min,
                "started_ms": int(self.started * 1000),
                "rows": spot_rows(self.live, self.terms, stake, window_min, int(now * 1000),
-                                 self.past),
-               "terms": self.terms.report()}
+                                 self.past, self.value),
+               "terms": self.terms.report(),
+               "value": self.value_view()}
         if self.mine is not None:           # only a page with a key has it (run): what he owns and has on order there
             got["own_read"] = self.mine.net_at > 0
             for r in got["rows"]:
+                his = [o for o in self.mine.by_market.get(r["s"], ()) if not leaving(o, now)]
                 r["own"] = self.mine.net.get(r["s"], 0.0)
-                r["my"] = [{k: o[k] for k in ("side", "price", "qty")} for o in self.mine.by_market.get(r["s"], ())
-                           if not leaving(o, now)]
+                r["my"] = [{k: o[k] for k in ("side", "price", "qty")} for o in his]
+                # a new order shares the side with his own there: what that one then earns less
+                r["less_day"] = round(sum(o["est_day"] for o in his if o["side"] == r["side"]) * r["share"], 4)
         if len(self._spots_cache) > 50:
             self._spots_cache.clear()
         self._spots_cache[key] = (now, got)
@@ -814,6 +853,8 @@ class Runner:
                 if self.env.get("RECORDER_TERMS", "1") != "0":
                     tasks.append(asyncio.create_task(self.terms_loop()))
                     tasks.append(asyncio.create_task(self.past_loop()))
+                    if self.env.get("RECORDER_VALUE", "1") != "0":
+                        tasks.append(asyncio.create_task(self.value_loop()))
                     if self.env.get("RECORDER_REFILL", "1") != "0":
                         tasks.append(asyncio.create_task(self.refill_loop()))
                 say(f"live page on port {self.http.port}"

@@ -43,13 +43,14 @@ class Building(unittest.TestCase):
                 spot("m-f", "Short side", 5.0, kind="wall"),
                 spot("m-g", "Paid nothing on average", 0.5, avg_6h=0.0, lo_6h=0.0, hi_6h=0.0, on_6h=0.0, min_6h=360.0)]
 
-    def test_the_markets_he_is_not_in_ranked_by_the_time_weighted_rate(self):
+    def test_the_markets_he_is_not_in_the_best_first(self):
         got = summary.build(STATUS, self.rows(), MINE, {"m-oh", "m-tx"}, 1000, True)
-        self.assertEqual([r["name"] for r in got["spots"]["rows"]], ["Stable thin", "No history yet"])
-        first = got["spots"]["rows"][0]
-        self.assertEqual((first["rate"], first["now"], first["lo"], first["hi"], first["hist_min"]),
-                         (1.4, 1.0, 1.0, 1.7, 360.0))
-        self.assertEqual(got["spots"]["rows"][1]["rate"], 1.2)               # the book now, with no history
+        self.assertEqual([r["name"] for r in got["spots"]["rows"]], ["No history yet", "Stable thin"])
+        first = got["spots"]["rows"][1]
+        # the lower of the average (1.4) and the book now (1.0)
+        self.assertEqual((first["rate"], first["reward"], first["now"], first["lo"], first["hi"], first["hist_min"]),
+                         (1.0, 1.4, 1.0, 1.0, 1.7, 360.0))
+        self.assertEqual(got["spots"]["rows"][0]["rate"], 1.2)               # the book now, with no history
         self.assertEqual(got["recorder"], {"live": True, "heard": 162, "listed": 162, "last_frame_age_s": 0.4})
 
     def test_the_measured_earnings_and_the_orders(self):
