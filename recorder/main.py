@@ -855,7 +855,7 @@ class Runner:
                     return got
             return None
         return {**mk, "while_paid": while_paid,
-                "last_short": lambda: self.past.last_short(slug, term["target"], now, WINDOWS[0][1]),
+                "last_short": lambda: self.past.last_short(slug, term, now, WINDOWS[0][1], mk["his"]),
                 "fill_cost": lambda side, price, qty: 0.0 if self.value is None else self.value.fill_cost(side, price, qty, tick)}
 
     def drops_view(self) -> dict:
@@ -885,12 +885,11 @@ class Runner:
                 left = None if any(o["side"] == side and not o.get("holds") for o in mk["his"]) else m.left_after(slug, side, start * 1000)
                 if left is not None and rate >= drops.MIN_DAY and not own:
                     own = {r["s"]: r for r in self.shares_view()["rows"]} or {"": None}
-                target = mk["term"]["target"] if mk["term"] else 0.0
                 r = drops.row(mk, side, rate, now, pool, self.past.then(slug, start + 450.0), left,
                               sum(f[2] for f in m.tape.get(slug, {}).values() if f[1] == side and f[0] >= start * 1000),
                               own.get(slug), m.free_usd,
-                              lambda: self.past.paid_part(slug, target, now, WINDOWS[1][1]),
-                              lambda: self.past.paid_part(slug, target, now, WINDOWS[0][1]))
+                              lambda: self.past.paid_part(slug, mk["term"], now, WINDOWS[1][1], mk["his"]) if mk["term"] else None,
+                              lambda: self.past.paid_part(slug, mk["term"], now, WINDOWS[0][1], mk["his"]) if mk["term"] else None)
                 if r is None:
                     continue
                 if r["state"] == "yours":

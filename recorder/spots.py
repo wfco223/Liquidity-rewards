@@ -492,22 +492,31 @@ class Past:
             got = snap
         return got if got is not None and got[1] not in (None, UNKNOWN) else None
 
-    def _readings(self, slug: str, target: float, end: float, window_s: float):
+    def _readings(self, slug: str, term: dict, end: float, window_s: float, his=()):
         """The readings of the `window_s` before `end`: each one, the
-        seconds it stood for, and if both sides held the Target Size, so
-        that the market paid."""
-        snaps = list(self.snaps.get(slug, ()))
+        seconds it stood for, what each side held of the shares that count,
+        and if both held the Target Size, so that the market paid. `his`:
+        his orders of now, each counted in the readings from before it too."""
+        snaps, ms, target = list(self.snaps.get(slug, ())), term.get("max_spread") or 0.0, term["target"]
         for i, snap in enumerate(snaps):
             lo, hi = max(snap[0], end - window_s), min(snaps[i + 1][0] if i + 1 < len(snaps) else max(self.at, snap[0]), end)
-            if hi > lo and snap[1] != UNKNOWN:
-                yield snap, hi - lo, snap[1] is not None and all(sum(q for _p, q in side) >= target - EPS for side in snap[2:4])
+            if hi <= lo or snap[1] == UNKNOWN:
+                continue
+            held = {k: sum(q for _p, q in side) for k, side in zip(("bid", "ask"), snap[2:4])}
+            for o in his if snap[1] is not None else ():
+                if (o.get("first_ms") or 0) / 1000.0 > snap[0] and (not ms or abs(o["price"] - snap[1]) <= ms + EPS):
+                    held[o["side"]] += o["qty"]
+            yield snap, hi - lo, held, snap[1] is not None and all(q >= target - EPS for q in held.values())
 
-    def paid_part(self, slug: str, target: float, end: float, window_s: float) -> tuple[float, float, int] | None:
+    def paid_part(self, slug: str, term: dict, end: float, window_s: float, his=()) -> tuple[float, float, int] | None:
         """In which part of the `window_s` before `end` the market paid,
-        the minutes known of it, and how many times it began to pay."""
+        the minutes known of it, and how many times it began to pay. With
+        `his` orders of now: as if they had rested there all the time. The
+        shares that he rests to hold a side end its starts and stops, and
+        the hour before them says nothing about the next one."""
         paid = known = 0.0
         starts, was = 0, True
-        for _snap, s, pays in self._readings(slug, target, end, window_s):
+        for _snap, s, _held, pays in self._readings(slug, term, end, window_s, his):
             known, paid = known + s, paid + s * pays
             starts, was = starts + (pays and not was), pays
         return (paid / known, known / 60.0, starts) if known >= PAST_EVERY_S else None
@@ -519,7 +528,7 @@ class Past:
         added to the book."""
         usd = paid = 0.0
         since, df = (o.get("first_ms") or 0) / 1000.0, term["df"]
-        for snap, s, pays in self._readings(slug, term["target"], end, window_s):
+        for snap, s, _held, pays in self._readings(slug, term, end, window_s):
             if not pays or snap[0] < since:
                 continue
             levels = snap[2 if o["side"] == "bid" else 3]
@@ -529,13 +538,14 @@ class Past:
             usd += s * mine / sum(score) * (term.get("side_pool") or 0.0)
         return usd / paid if paid >= 3 * PAST_EVERY_S - EPS else None
 
-    def last_short(self, slug: str, target: float, end: float, window_s: float) -> dict:
+    def last_short(self, slug: str, term: dict, end: float, window_s: float, his=()) -> dict:
         """What each side held at the last reading of the window in which
-        the market did not pay: {"bid": shares, "ask": shares}."""
+        the market did not pay, with `his` orders of now in it:
+        {"bid": shares, "ask": shares}."""
         out = {}
-        for snap, _s, pays in self._readings(slug, target, end, window_s):
+        for snap, _s, held, pays in self._readings(slug, term, end, window_s, his):
             if not pays and snap[1] is not None:
-                out = {k: sum(q for _p, q in side) for k, side in zip(("bid", "ask"), snap[2:4])}
+                out = held
         return out
 
 

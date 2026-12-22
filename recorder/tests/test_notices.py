@@ -262,7 +262,7 @@ class Stopped(unittest.TestCase):
         self.m.live.books.bids[SLUG] = {"0.653": "1400", "0.61": "700"}              # other people fill the side: it is not necessary now
         self.m.on_book(SLUG, self.t)
         self.pass_(40)
-        self.assertEqual((h["pays"], h["why"], self.news()), (True, f"the bid side has its {TERM['target']:g} shares without it now", []))
+        self.assertEqual((h["pays"], h["why"], self.news()), (True, f"the bid side has its {TERM['target']:g} shares without it now, but other people can leave", []))
         self.book(False)                                                             # the asks are too small: the order that earned is news
         self.pass_(20)
         self.assertEqual((h["pays"], [n["price"] for n in self.m.notice_rows()]), (False, [0.653]))

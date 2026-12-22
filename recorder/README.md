@@ -88,7 +88,10 @@ one tap at a time. A page with no orders opens on "Where to rest".
 - **Starts and stops**: a market that began to pay three times or more in
   the last hour. The tab says so, says how much of the hour it paid, and
   shows the same order in the half minute in which it pays and in the
-  minutes in which it does not.
+  minutes in which it does not. His orders of now are counted in the hour
+  before them too: when his extra shares hold the side, its starts and
+  stops are over, and the tab does not ask for the same shares again (it
+  did for half an hour on 2026-12-22, a mistake in the first version).
 - An order that was placed far behind the best price (its shares count for
   less than 3% of those at the best price) is there to hold the Target
   Size. "My orders" says so, it is never "not earning" on the widget or on

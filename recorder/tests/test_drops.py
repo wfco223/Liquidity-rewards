@@ -5,6 +5,7 @@ drop is named by the rule of the program, a fix really brings the reward
 back, and what cannot be fixed says so."""
 
 import asyncio
+import collections
 import json
 import os
 import re
@@ -435,7 +436,7 @@ class Kept(unittest.TestCase):
             past.sample(self.lv, self.tm, NOW + 60 * i)
             if i == 5:
                 self.lv.apply([{"t": "d", "s": OH, "r": 1, "b": [["0.838", "150"]], "a": []}])
-        part, minutes, starts = past.paid_part(OH, 200.0, NOW + 540, 3600)
+        part, minutes, starts = past.paid_part(OH, dict(VA), NOW + 540, 3600)
         self.assertAlmostEqual(part, 6 / 9, places=6)
         self.assertAlmostEqual(minutes, 9.0)
         self.assertEqual(starts, 0)
@@ -443,7 +444,7 @@ class Kept(unittest.TestCase):
         self.assertEqual(past.then(OH, NOW + 500)[2], ((.838, 150.0),))
         self.assertIsNone(past.then(OH, NOW - 1))
         self.assertIsNone(past.then("no-such-market", NOW))
-        self.assertIsNone(past.paid_part("no-such-market", 200.0, NOW, 3600))
+        self.assertIsNone(past.paid_part("no-such-market", dict(VA), NOW, 3600))
         past.unknown_from(NOW + 560)
         self.assertIsNone(past.then(OH, NOW + 600))
 
@@ -460,11 +461,19 @@ class Kept(unittest.TestCase):
         self.assertAlmostEqual(got, 1.25 * 100 / 400, places=6)              # his 100 are in the 400 already: nothing is added
         self.assertIsNone(past.while_paid(OH, {**o, "first_ms": int(end * 1000) - 200_000}, .001, term, end, 3600))     # it was not there long enough
         self.assertEqual(past.while_paid(OH, {**o, "price": .85}, .001, term, end, 3600), 0.0)
-        part, _m, starts = past.paid_part(OH, 200.0, end, 3600)
+        part, _m, starts = past.paid_part(OH, term, end, 3600)
         self.assertEqual((round(part, 2), starts), (round(10 / 29, 2), 4))
-        self.assertEqual(past.last_short(OH, 200.0, end, 3600), {"bid": 150.0, "ask": 200.0})
-        self.assertEqual(past.last_short(OH, 100.0, end, 3600), {})          # it paid all the time for a smaller target
-        self.assertEqual(past.last_short("no-such-market", 200.0, end, 3600), {})
+        self.assertEqual(past.last_short(OH, term, end, 3600), {"bid": 150.0, "ask": 200.0})
+        self.assertEqual(past.last_short(OH, {**term, "target": 100.0}, end, 3600), {})      # it paid all the time for a smaller target
+        self.assertEqual(past.last_short("no-such-market", term, end, 3600), {})
+        # now he rests 60 shares near the limit, and the hour before them is read as if they had been there: no more starts and stops
+        h = {"side": "bid", "price": .789, "qty": 60.0, "first_ms": int(end * 1000), "holds": True}
+        self.assertEqual(past.paid_part(OH, term, end, 3600, [h])[::2], (1.0, 0))
+        self.assertEqual(past.last_short(OH, term, end, 3600, [h]), {})
+        for no_help in ({**h, "qty": 40.0}, {**h, "price": .75}, {**h, "side": "ask"}, {**h, "first_ms": int((NOW - 60) * 1000)}):
+            # too few, outside the limit, on the other side, or in the book of those readings already
+            self.assertEqual(past.paid_part(OH, term, end, 3600, [no_help])[2], 4, no_help)
+        self.assertEqual(past.last_short(OH, term, end, 3600, [{**h, "qty": 40.0}])["bid"], 190.0)
 
 
 class Running(Whole):
@@ -516,6 +525,15 @@ class Running(Whole):
             r.live.apply([{"t": "f", "s": "m-0", "r": 3, "b": [["0.080", "90"], ["0.035", "20"]], "a": [["0.090", "400"]], "st": {}}])
             d = await until(port, lambda d: d["earning"] == 2)
             self.assertEqual([y["state"] for y in d["rows"] if y["fix"]], [])
+            # the hour before his 20 shares had starts and stops: the tab does not ask for the same shares again (2026-12-22, Illinois)
+            now, past = main.time.time(), r.past
+            past.snaps["m-0"] = collections.deque([(now - 3000 + 300 * i, .085, ((.08, 90.0 if i % 2 else 130.0),), ((.09, 400.0),)) for i in range(10)])
+            r.mine.sides["m-0|ask"], r.mine.quarters[q] = {q: [.02, 1.25]}, [.02, 900.0, 900.0]
+            for o in r.mine.orders.values():
+                o["lately"] = .01
+            self.assertGreaterEqual(past.paid_part("m-0", r.terms.by_slug["m-0"], now, 3600.0)[2], drops.STARTS)
+            d = await until(port, lambda d: d["best_day"] and d["best_day"] > 1.0)
+            self.assertEqual([y["state"] for y in d["rows"] if y.get("starts") or any(f["side"] == "bid" for f in y["fix"])], [], d["rows"])
             held = next(o for o in r.mine.view(main.time.time())["orders"] if o["side"] == "bid")
             self.assertEqual((held["holds"], held["pays"], held["why"]), (True, True, "it keeps the bid side at its 100 shares"))
         await self.run_it(during)
