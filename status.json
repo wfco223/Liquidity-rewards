@@ -1,8 +1,8 @@
 {
- "written": "2026-12-23T03:28:25Z",
- "boot": "6b2aeefb",
- "started": "2026-12-22T21:43:23Z",
- "uptime_hours": 5.75,
+ "written": "2026-12-23T03:30:03Z",
+ "boot": "6b2b4002",
+ "started": "2026-12-23T03:29:06Z",
+ "uptime_hours": 0.02,
  "read_only": true,
  "markets": {
   "listed": 162,
@@ -15,11 +15,11 @@
  },
  "connections": {
   "0": {
-   "state": "reconnecting",
+   "state": "live",
    "markets": 162,
-   "connects": 6,
-   "last_close": "stopping",
-   "since": "2026-12-23T02:46:46Z"
+   "connects": 1,
+   "last_close": "",
+   "since": "2026-12-23T03:29:07Z"
   },
   "1": {
    "state": "idle",
@@ -29,32 +29,32 @@
   }
  },
  "counts": {
-  "frames": 240883,
-  "books_same": 8805,
-  "books_full": 972,
-  "books_changed": 230761,
-  "trades": 345,
+  "frames": 883,
+  "books_same": 14,
+  "books_full": 162,
+  "books_changed": 706,
+  "trades": 1,
   "unknown": 0,
   "refused": 0,
   "bad": 0
  },
- "lines": 237343,
- "files_cut": 24,
- "last_frame_age_s": 2.7,
+ "lines": 1034,
+ "files_cut": 1,
+ "last_frame_age_s": 0.2,
  "lag_ms": {
-  "samples": 5000,
-  "p50": 108.0,
-  "p95": 154.8
+  "samples": 707,
+  "p50": 94.1,
+  "p95": 141.3
  },
  "trade_check": {
-  "markets_with_trades": 5,
-  "agree": 5,
+  "markets_with_trades": 1,
+  "agree": 1,
   "differ": 0,
   "differ_sample": {}
  },
  "rest_check": {
-  "reads": 1365,
-  "same_version_equal": 1298,
+  "reads": 2,
+  "same_version_equal": 2,
   "same_version_differ": 0,
   "errors": 0,
   "http_429": 0,
@@ -62,21 +62,21 @@
  },
  "files": {
   "store": "wfco223/Liquidity-rewards branch recorder-data",
-  "files_uploaded": 26,
-  "bytes_uploaded": 7094195,
+  "files_uploaded": 2,
+  "bytes_uploaded": 45186,
   "files_waiting": 0,
   "bytes_waiting": 0,
   "files_lost": 0,
   "lost_sample": [],
-  "last_file": "rec/2026-12-23/20261223T031500Z-6b2aeefb-00023.jsonl.gz",
-  "last_file_ms": 1797996505277,
+  "last_file": "rec/2026-12-23/20261223T032906Z-6b2b4002-00000.jsonl.gz",
+  "last_file_ms": 1797996603166,
   "last_error": ""
  },
  "reward_list": {
-  "read": "2026-12-23T03:13:35Z",
+  "read": "2026-12-23T03:29:07Z",
   "markets": 694,
-  "files": 2,
-  "last_file": "terms/2026-12-23/20261223T004330Z.json.gz",
+  "files": 1,
+  "last_file": "terms/2026-12-23/20261223T032907Z.json.gz",
   "error": ""
  },
  "store": {
