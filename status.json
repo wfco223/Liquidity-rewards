@@ -1,8 +1,8 @@
 {
- "written": "2026-12-23T02:45:01Z",
+ "written": "2026-12-23T03:00:01Z",
  "boot": "6b2aeefb",
  "started": "2026-12-22T21:43:23Z",
- "uptime_hours": 5.03,
+ "uptime_hours": 5.28,
  "read_only": true,
  "markets": {
   "listed": 162,
@@ -17,9 +17,9 @@
   "0": {
    "state": "live",
    "markets": 162,
-   "connects": 5,
+   "connects": 6,
    "last_close": "ConnectionClosedOK: received 1001 (going away) max connection age; then sent 1001 (going away) max connection age",
-   "since": "2026-12-23T01:50:10Z"
+   "since": "2026-12-23T02:46:46Z"
   },
   "1": {
    "state": "idle",
@@ -29,32 +29,32 @@
   }
  },
  "counts": {
-  "frames": 207903,
-  "books_same": 7908,
-  "books_full": 810,
-  "books_changed": 198850,
-  "trades": 335,
+  "frames": 218553,
+  "books_same": 8196,
+  "books_full": 972,
+  "books_changed": 209045,
+  "trades": 340,
   "unknown": 0,
   "refused": 0,
   "bad": 0
  },
- "lines": 204599,
- "files_cut": 21,
- "last_frame_age_s": 0.1,
+ "lines": 215185,
+ "files_cut": 22,
+ "last_frame_age_s": 0.2,
  "lag_ms": {
   "samples": 5000,
-  "p50": 109.7,
-  "p95": 156.9
+  "p50": 110.2,
+  "p95": 157.2
  },
  "trade_check": {
-  "markets_with_trades": 10,
-  "agree": 10,
+  "markets_with_trades": 1,
+  "agree": 1,
   "differ": 0,
   "differ_sample": {}
  },
  "rest_check": {
-  "reads": 1193,
-  "same_version_equal": 1131,
+  "reads": 1253,
+  "same_version_equal": 1189,
   "same_version_differ": 0,
   "errors": 0,
   "http_429": 0,
@@ -62,14 +62,14 @@
  },
  "files": {
   "store": "wfco223/Liquidity-rewards branch recorder-data",
-  "files_uploaded": 23,
-  "bytes_uploaded": 6112904,
+  "files_uploaded": 24,
+  "bytes_uploaded": 6443653,
   "files_waiting": 0,
   "bytes_waiting": 0,
   "files_lost": 0,
   "lost_sample": [],
-  "last_file": "rec/2026-12-23/20261223T023000Z-6b2aeefb-00020.jsonl.gz",
-  "last_file_ms": 1797993901670,
+  "last_file": "rec/2026-12-23/20261223T024500Z-6b2aeefb-00021.jsonl.gz",
+  "last_file_ms": 1797994801650,
   "last_error": ""
  },
  "reward_list": {
