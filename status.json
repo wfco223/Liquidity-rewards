@@ -1,8 +1,8 @@
 {
- "written": "2026-12-23T01:45:01Z",
+ "written": "2026-12-23T02:00:01Z",
  "boot": "6b2aeefb",
  "started": "2026-12-22T21:43:23Z",
- "uptime_hours": 4.03,
+ "uptime_hours": 4.28,
  "read_only": true,
  "markets": {
   "listed": 162,
@@ -17,9 +17,9 @@
   "0": {
    "state": "live",
    "markets": 162,
-   "connects": 4,
+   "connects": 5,
    "last_close": "ConnectionClosedOK: received 1001 (going away) max connection age; then sent 1001 (going away) max connection age",
-   "since": "2026-12-23T00:41:53Z"
+   "since": "2026-12-23T01:50:10Z"
   },
   "1": {
    "state": "idle",
@@ -29,49 +29,32 @@
   }
  },
  "counts": {
-  "frames": 166094,
-  "books_same": 6711,
-  "books_full": 648,
-  "books_changed": 158419,
-  "trades": 316,
+  "frames": 177101,
+  "books_same": 6984,
+  "books_full": 810,
+  "books_changed": 168988,
+  "trades": 319,
   "unknown": 0,
   "refused": 0,
   "bad": 0
  },
- "lines": 163100,
- "files_cut": 17,
+ "lines": 174057,
+ "files_cut": 18,
  "last_frame_age_s": 0.0,
  "lag_ms": {
   "samples": 5000,
-  "p50": 109.8,
-  "p95": 158.4
+  "p50": 109.0,
+  "p95": 156.8
  },
  "trade_check": {
-  "markets_with_trades": 7,
-  "agree": 3,
-  "differ": 4,
-  "differ_sample": {
-   "enwc-uspres-nom-dem-2028-jonoss": [
-    "0",
-    "3.57"
-   ],
-   "enwc-uspres-nom-dem-2028-markel": [
-    "0",
-    "4090.25"
-   ],
-   "ewc-usp-party-2028-11-07-dem": [
-    "0",
-    "1.68"
-   ],
-   "pvwc-usp-ca-2028-11-07-rep": [
-    "61.28",
-    "92.08"
-   ]
-  }
+  "markets_with_trades": 2,
+  "agree": 2,
+  "differ": 0,
+  "differ_sample": {}
  },
  "rest_check": {
-  "reads": 956,
-  "same_version_equal": 905,
+  "reads": 1015,
+  "same_version_equal": 960,
   "same_version_differ": 0,
   "errors": 0,
   "http_429": 0,
@@ -79,14 +62,14 @@
  },
  "files": {
   "store": "wfco223/Liquidity-rewards branch recorder-data",
-  "files_uploaded": 19,
-  "bytes_uploaded": 4880367,
+  "files_uploaded": 20,
+  "bytes_uploaded": 5214748,
   "files_waiting": 0,
   "bytes_waiting": 0,
   "files_lost": 0,
   "lost_sample": [],
-  "last_file": "rec/2026-12-23/20261223T013000Z-6b2aeefb-00016.jsonl.gz",
-  "last_file_ms": 1797990301752,
+  "last_file": "rec/2026-12-23/20261223T014500Z-6b2aeefb-00017.jsonl.gz",
+  "last_file_ms": 1797991201645,
   "last_error": ""
  },
  "reward_list": {
