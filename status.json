@@ -1,8 +1,8 @@
 {
- "written": "2026-12-23T01:30:01Z",
+ "written": "2026-12-23T01:45:01Z",
  "boot": "6b2aeefb",
  "started": "2026-12-22T21:43:23Z",
- "uptime_hours": 3.78,
+ "uptime_hours": 4.03,
  "read_only": true,
  "markets": {
   "listed": 162,
@@ -29,37 +29,49 @@
   }
  },
  "counts": {
-  "frames": 155607,
-  "books_same": 6350,
+  "frames": 166094,
+  "books_same": 6711,
   "books_full": 648,
-  "books_changed": 148296,
-  "trades": 313,
+  "books_changed": 158419,
+  "trades": 316,
   "unknown": 0,
   "refused": 0,
   "bad": 0
  },
- "lines": 152752,
- "files_cut": 16,
- "last_frame_age_s": 0.1,
+ "lines": 163100,
+ "files_cut": 17,
+ "last_frame_age_s": 0.0,
  "lag_ms": {
   "samples": 5000,
-  "p50": 111.7,
-  "p95": 173.9
+  "p50": 109.8,
+  "p95": 158.4
  },
  "trade_check": {
-  "markets_with_trades": 4,
+  "markets_with_trades": 7,
   "agree": 3,
-  "differ": 1,
+  "differ": 4,
   "differ_sample": {
+   "enwc-uspres-nom-dem-2028-jonoss": [
+    "0",
+    "3.57"
+   ],
+   "enwc-uspres-nom-dem-2028-markel": [
+    "0",
+    "4090.25"
+   ],
+   "ewc-usp-party-2028-11-07-dem": [
+    "0",
+    "1.68"
+   ],
    "pvwc-usp-ca-2028-11-07-rep": [
-    "60.31",
-    "91.11"
+    "61.28",
+    "92.08"
    ]
   }
  },
  "rest_check": {
-  "reads": 896,
-  "same_version_equal": 846,
+  "reads": 956,
+  "same_version_equal": 905,
   "same_version_differ": 0,
   "errors": 0,
   "http_429": 0,
@@ -67,18 +79,18 @@
  },
  "files": {
   "store": "wfco223/Liquidity-rewards branch recorder-data",
-  "files_uploaded": 18,
-  "bytes_uploaded": 4575909,
+  "files_uploaded": 19,
+  "bytes_uploaded": 4880367,
   "files_waiting": 0,
   "bytes_waiting": 0,
   "files_lost": 0,
   "lost_sample": [],
-  "last_file": "rec/2026-12-23/20261223T011500Z-6b2aeefb-00015.jsonl.gz",
-  "last_file_ms": 1797989401383,
+  "last_file": "rec/2026-12-23/20261223T013000Z-6b2aeefb-00016.jsonl.gz",
+  "last_file_ms": 1797990301752,
   "last_error": ""
  },
  "reward_list": {
-  "read": "2026-12-23T01:13:31Z",
+  "read": "2026-12-23T01:43:32Z",
   "markets": 694,
   "files": 2,
   "last_file": "terms/2026-12-23/20261223T004330Z.json.gz",
