@@ -1,8 +1,8 @@
 {
- "written": "2026-12-23T05:45:01Z",
+ "written": "2026-12-23T06:00:01Z",
  "boot": "6b2b4002",
  "started": "2026-12-23T03:29:06Z",
- "uptime_hours": 2.27,
+ "uptime_hours": 2.52,
  "read_only": true,
  "markets": {
   "listed": 162,
@@ -17,9 +17,9 @@
   "0": {
    "state": "live",
    "markets": 162,
-   "connects": 2,
+   "connects": 3,
    "last_close": "ConnectionClosedOK: received 1001 (going away) max connection age; then sent 1001 (going away) max connection age",
-   "since": "2026-12-23T04:37:44Z"
+   "since": "2026-12-23T05:51:20Z"
   },
   "1": {
    "state": "idle",
@@ -29,32 +29,32 @@
   }
  },
  "counts": {
-  "frames": 118747,
-  "books_same": 5132,
-  "books_full": 324,
-  "books_changed": 113248,
-  "trades": 43,
+  "frames": 131051,
+  "books_same": 5436,
+  "books_full": 486,
+  "books_changed": 125078,
+  "trades": 51,
   "unknown": 0,
   "refused": 0,
   "bad": 0
  },
- "lines": 115777,
- "files_cut": 10,
- "last_frame_age_s": 0.0,
+ "lines": 128001,
+ "files_cut": 11,
+ "last_frame_age_s": 0.4,
  "lag_ms": {
   "samples": 5000,
-  "p50": 94.6,
-  "p95": 147.2
+  "p50": 95.5,
+  "p95": 147.6
  },
  "trade_check": {
-  "markets_with_trades": 7,
-  "agree": 7,
+  "markets_with_trades": 6,
+  "agree": 6,
   "differ": 0,
   "differ_sample": {}
  },
  "rest_check": {
-  "reads": 539,
-  "same_version_equal": 532,
+  "reads": 599,
+  "same_version_equal": 589,
   "same_version_differ": 0,
   "errors": 0,
   "http_429": 0,
@@ -62,18 +62,18 @@
  },
  "files": {
   "store": "wfco223/Liquidity-rewards branch recorder-data",
-  "files_uploaded": 11,
-  "bytes_uploaded": 3369725,
+  "files_uploaded": 12,
+  "bytes_uploaded": 3745620,
   "files_waiting": 0,
   "bytes_waiting": 0,
   "files_lost": 0,
   "lost_sample": [],
-  "last_file": "rec/2026-12-23/20261223T053000Z-6b2b4002-00009.jsonl.gz",
-  "last_file_ms": 1798004701637,
+  "last_file": "rec/2026-12-23/20261223T054500Z-6b2b4002-00010.jsonl.gz",
+  "last_file_ms": 1798005601650,
   "last_error": ""
  },
  "reward_list": {
-  "read": "2026-12-23T05:29:10Z",
+  "read": "2026-12-23T05:59:11Z",
   "markets": 694,
   "files": 1,
   "last_file": "terms/2026-12-23/20261223T032907Z.json.gz",
