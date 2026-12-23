@@ -1,8 +1,8 @@
 {
- "written": "2026-12-23T04:30:01Z",
+ "written": "2026-12-23T04:45:01Z",
  "boot": "6b2b4002",
  "started": "2026-12-23T03:29:06Z",
- "uptime_hours": 1.02,
+ "uptime_hours": 1.27,
  "read_only": true,
  "markets": {
   "listed": 162,
@@ -17,9 +17,9 @@
   "0": {
    "state": "live",
    "markets": 162,
-   "connects": 1,
-   "last_close": "",
-   "since": "2026-12-23T03:29:07Z"
+   "connects": 2,
+   "last_close": "ConnectionClosedOK: received 1001 (going away) max connection age; then sent 1001 (going away) max connection age",
+   "since": "2026-12-23T04:37:44Z"
   },
   "1": {
    "state": "idle",
@@ -29,32 +29,32 @@
   }
  },
  "counts": {
-  "frames": 49067,
-  "books_same": 1179,
-  "books_full": 162,
-  "books_changed": 47696,
-  "trades": 30,
+  "frames": 61076,
+  "books_same": 1379,
+  "books_full": 324,
+  "books_changed": 59340,
+  "trades": 33,
   "unknown": 0,
   "refused": 0,
   "bad": 0
  },
- "lines": 48940,
- "files_cut": 5,
- "last_frame_age_s": 0.1,
+ "lines": 60972,
+ "files_cut": 6,
+ "last_frame_age_s": 0.0,
  "lag_ms": {
   "samples": 5000,
-  "p50": 88.2,
-  "p95": 137.9
+  "p50": 89.9,
+  "p95": 140.1
  },
  "trade_check": {
-  "markets_with_trades": 14,
-  "agree": 14,
+  "markets_with_trades": 1,
+  "agree": 1,
   "differ": 0,
   "differ_sample": {}
  },
  "rest_check": {
-  "reads": 241,
-  "same_version_equal": 238,
+  "reads": 300,
+  "same_version_equal": 297,
   "same_version_differ": 0,
   "errors": 0,
   "http_429": 0,
@@ -62,14 +62,14 @@
  },
  "files": {
   "store": "wfco223/Liquidity-rewards branch recorder-data",
-  "files_uploaded": 6,
-  "bytes_uploaded": 1438538,
+  "files_uploaded": 7,
+  "bytes_uploaded": 1803190,
   "files_waiting": 0,
   "bytes_waiting": 0,
   "files_lost": 0,
   "lost_sample": [],
-  "last_file": "rec/2026-12-23/20261223T041500Z-6b2b4002-00004.jsonl.gz",
-  "last_file_ms": 1798000201383,
+  "last_file": "rec/2026-12-23/20261223T043000Z-6b2b4002-00005.jsonl.gz",
+  "last_file_ms": 1798001101479,
   "last_error": ""
  },
  "reward_list": {
