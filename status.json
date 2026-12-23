@@ -1,5 +1,5 @@
 {
- "written": "2026-12-23T03:30:03Z",
+ "written": "2026-12-23T03:30:07Z",
  "boot": "6b2b4002",
  "started": "2026-12-23T03:29:06Z",
  "uptime_hours": 0.02,
@@ -29,22 +29,22 @@
   }
  },
  "counts": {
-  "frames": 883,
+  "frames": 927,
   "books_same": 14,
   "books_full": 162,
-  "books_changed": 706,
+  "books_changed": 750,
   "trades": 1,
   "unknown": 0,
   "refused": 0,
   "bad": 0
  },
- "lines": 1034,
+ "lines": 1079,
  "files_cut": 1,
- "last_frame_age_s": 0.2,
+ "last_frame_age_s": 0.1,
  "lag_ms": {
-  "samples": 707,
-  "p50": 94.1,
-  "p95": 141.3
+  "samples": 44,
+  "p50": 102.0,
+  "p95": 136.0
  },
  "trade_check": {
   "markets_with_trades": 1,
@@ -53,8 +53,8 @@
   "differ_sample": {}
  },
  "rest_check": {
-  "reads": 2,
-  "same_version_equal": 2,
+  "reads": 3,
+  "same_version_equal": 3,
   "same_version_differ": 0,
   "errors": 0,
   "http_429": 0,
