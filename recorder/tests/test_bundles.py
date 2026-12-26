@@ -74,8 +74,8 @@ class Best(unittest.TestCase):
 
 
 class Build(unittest.TestCase):
-    def build(self, rows, size=50.0, has=(), mine=(), now=lambda s, side, p, q: 1e-6):
-        return b.build({size: rows}, list(has), set(mine), now, cost)
+    def build(self, rows, size=50.0, has=(), his=None, owns=(), now=lambda s, side, p, q: 1e-6):
+        return b.build({size: rows}, list(has), his or {}, set(owns), now, cost)
 
     def test_it_takes_what_pays_and_leaves_out_what_does_not(self):
         good, no = self.build([row(1), row(2), row(3, est=.001), row(4, kind="wall"), {**row(5), "side": "bid"}])
@@ -86,9 +86,43 @@ class Build(unittest.TestCase):
         self.assertLessEqual(max(x["money"] for x in good[0]["legs"]), 50.0)
         self.assertEqual(no, [])
 
-    def test_a_market_that_he_is_in_is_not_offered_again(self):
-        good, _no = self.build([row(1), row(2), row(3)], mine=[f"{EV}-n3"])
+    def test_his_ask_is_in_the_bundle_as_it_is(self):
+        ask = {"price": .2, "qty": 60.0, "est_day": .25, "intent": "BUY_SHORT"}
+        good, _no = self.build([row(1), row(2), row(3)], his={f"{EV}-n3": [ask]})
+        g = good[0]
+        self.assertEqual([(x["name"], x["his"]) for x in g["legs"]], [("N3", "ask"), ("N1", ""), ("N2", "")])
+        self.assertEqual((g["legs"][0]["qty"], g["legs"][0]["reward"], g["n"]), (60.0, .25, 3))
+        self.assertAlmostEqual(g["money"], 50.0, 1)                  # his takes 48: the new ones share with it
+        self.assertAlmostEqual(g["alone"], 148.0, 1)
+        self.assertGreater(g["ev"], g["adds"])
+        one, _no = self.build([row(1), row(3)], his={f"{EV}-n3": [ask]})
+        self.assertEqual([x["his"] for x in one[0]["legs"]], ["ask", ""])       # one more ask is enough for a bundle
+
+    def test_shares_that_he_is_short_are_in_it_and_make_the_others_cheaper(self):
+        has = [negrisk.leg(f"{EV}-n3", -100, .3)]
+        good, _no = self.build([row(1), row(2), row(3)], has=has)
+        g = good[0]
+        self.assertEqual([x["his"] for x in g["legs"]], ["short", "", ""])
+        self.assertAlmostEqual(g["money"], 0.0)                      # 70 is held: an ask of 50 less the 30 needs no more
+        plain, _no = self.build([row(1), row(2)])
+        self.assertGreaterEqual(g["adds"], plain[0]["ev"] - 1e-9)
+
+    def test_an_exit_ask_takes_no_money_and_its_fill_is_no_loss(self):
+        has = [negrisk.leg(f"{EV}-n3", 100, .3)]
+        ask = {"price": .35, "qty": 100.0, "est_day": .1, "intent": "SELL_LONG"}
+        good, _no = self.build([row(1), row(3)], has=has, his={f"{EV}-n3": [ask]}, owns=[f"{EV}-n3"])
+        x = good[0]["legs"][0]
+        self.assertEqual((x["his"], x["money"], x["ev"]), ("exit", 0.0, .1))
+        self.assertAlmostEqual(good[0]["alone"], 50.0, 1)
+
+    def test_shares_that_he_holds_without_an_ask_are_named(self):
+        good, _no = self.build([row(1), row(2), row(3)], owns=[f"{EV}-n3"])
         self.assertEqual((len(good[0]["legs"]), good[0]["yours"]), (2, ["N3"]))
+
+    def test_nothing_to_add_to_two_of_his(self):
+        ask = {"price": .2, "qty": 60.0, "est_day": .25, "intent": "BUY_SHORT"}
+        good, no = self.build([row(1), row(2), row(3, est=.0001)], his={f"{EV}-n1": [ask], f"{EV}-n2": [ask]})
+        self.assertEqual((good[0]["adds"], [x["his"] for x in good[0]["legs"]], no), (0.0, ["ask", "ask"], []))
 
     def test_an_event_with_no_good_bundle_says_so(self):
         good, no = self.build([row(i, est=.001) for i in range(4)])

@@ -832,28 +832,36 @@
   // asks in one event that share the same money (recorder/bundles.py). Each ask has its own review and its own tap
   function bundleRow(b) {
     var c = el('div', 'spot'), top = el('div', 'pair'), low = el('div', 'pair'), nm = el('b', '', b.name + ' ');
-    nm.appendChild(el('small', '', b.legs.length + ' asks'));
+    nm.appendChild(el('small', '', b.n + ' outcomes'));
+    var news = b.legs.filter(function (x) { return !x.his; }), old = b.legs.filter(function (x) { return x.his; });
     top.appendChild(nm); top.appendChild(el('span', 'money', 'EV ' + minus(b.ev) + ' a day'));
-    low.appendChild(el('span', 'what', money(b.money) + ' for all, not ' + money(b.alone)));
+    low.appendChild(el('span', 'what', b.money < 0.5 ? 'Takes no more money' : money(b.money) + ' for all' + (b.alone - b.money >= 0.5 ? ', not ' + money(b.alone) : '')));
     low.appendChild(el('span', 'pct', 'reward ' + money(b.reward) + ' a day'));
     c.appendChild(top); c.appendChild(low);
-    b.legs.forEach(function (x) {
+    old.forEach(function (x) {
+      var l = el('div', 'l3'), who = x.name.split(', ').pop().replace(/^Democrat$/, 'Dem').replace(/^Republican$/, 'Rep');
+      l.appendChild(el('span', 'tag ok', x.his === 'short' ? 'You are short' : x.his === 'exit' ? 'Your exit ask' : 'Your ask'));
+      l.appendChild(document.createTextNode(' ' + who + ': ' + exact(x.qty) + ' at ' + pc(x.price) + (x.his === 'short' ? '' : ' · reward ' + money(x.reward) + ' a day · EV ' + minus(x.ev) + ' a day')));
+      c.appendChild(l);
+    });
+    if (old.length) c.appendChild(el('div', 'l3', news.length ? 'Add for ' + (b.adds < 0.005 ? 'less than 1¢' : money(b.adds)) + ' a day more EV:' : 'Nothing to add now.'));
+    news.forEach(function (x) {
       var w = el('button', 'way'); w.type = 'button';
       w.appendChild(el('b', '', x.name.split(', ').pop().replace(/^Democrat$/, 'Dem').replace(/^Republican$/, 'Rep') + ': ask ' + exact(x.qty) + ' at ' + pc(x.price)));
       w.appendChild(el('span', '', 'reward ' + money(x.reward) + ' a day · EV ' + minus(x.ev) + ' a day' + (x.behind ? ' · ' + x.behind + (x.behind === 1 ? ' step' : ' steps') + ' behind the best price' : '')));
       w.addEventListener('click', function () { openBook(x.s, function (box) {
-        para(box, '', ['One of ' + b.legs.length + ' asks in the ' + b.name + ' bundle. Alone it takes ', [money(x.money)], '. All of them together never take more than ', [money(b.money)], ', in whatever order they fill.']);
-        para(box, 'dimp', ['If all of them fill, the most that you can lose is ' + money(b.all) + ', because only one can win.']);
+        para(box, '', ['Part of the ' + b.name + ' bundle. Alone it takes ', [money(x.money)], '. Together with ' + (old.length ? 'yours and ' : '') + 'the others, no order of fills takes more than ', [money(b.money)], ' of your free money.']);
+        para(box, 'dimp', ['If all of them fill, the most that you can lose in this event is ' + money(b.all) + ', because only one can win.']);
       }, { side: 'ask', price: x.price, qty: x.qty }); });
       c.appendChild(w);
     });
-    if (b.yours.length) c.appendChild(el('div', 'l3', 'Not in the bundle, because you have an ask or shares there: ' + b.yours.join(', ') + '.'));
+    if (b.yours.length) c.appendChild(el('div', 'l3', 'You own shares of ' + b.yours.join(', ') + '. An ask there sells them: see the Shares tab.'));
     return c;
   }
   function drawBundles(box, d, bn) {
     var frag = document.createDocumentFragment();
     $('rlead').textContent = 'Up to ' + money(d.stake).replace('.00', '') + ' for all asks of a bundle';
-    $('rfoot').textContent = 'Only one outcome of an event can win, so its asks share the same money. The bundle has the order sizes and prices with the highest EV together. EV is the reward, less what fills cost, with the cost of the money counted one time. These are estimates. The exchange decides the money that it holds.';
+    $('rfoot').textContent = 'Only one outcome of an event can win, so its asks share the same money. Your own asks and the shares that you are short are counted. The bundle has the order sizes and prices with the highest EV together. EV is the reward, less what fills cost, with the cost of the money counted one time. These are estimates. The exchange decides the money that it holds.';
     if (!bn) frag.appendChild(el('div', 'empty', 'The bundles need the fill numbers and your orders. They are not read yet.'));
     else {
       bn.rows.forEach(function (b) { frag.appendChild(bundleRow(b)); });

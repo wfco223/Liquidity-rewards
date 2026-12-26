@@ -948,13 +948,15 @@ class Runner:
         for size in GRID:
             if size < stake:
                 by_size[size] = spot_rows(self.live, self.terms, size, 60.0, int(now * 1000), self.past, self.value)
-        mine_too = {s for s, n in m.net.items() if abs(n) >= 1.0} | {o["s"] for o in m.orders.values()
-                                                                   if o["side"] == "ask" and not leaving(o, now)}
+        his: dict[str, list[dict]] = {}
+        for o in m.orders.values():
+            if o["side"] == "ask" and o["price"] > 0 and not leaving(o, now):
+                his.setdefault(o["s"], []).append(o)
 
         def estimate(slug: str, side: str, price: float, qty: float) -> float:
             return new_order(self.live.books.bids[slug], self.live.books.asks.get(slug) or {}, self.live.tick.get(slug, 0.01),
                              self.terms.by_slug[slug], side, price, qty)["est_day"]
-        good, no = bundles.build(by_size, has, mine_too, estimate, self.value.fill_cost)
+        good, no = bundles.build(by_size, has, his, {s for s, n in m.net.items() if n >= 1.0}, estimate, self.value.fill_cost)
         got = {"rows": good, "no": no}
         if len(self._bundles_cache) > 20:
             self._bundles_cache.clear()
@@ -981,7 +983,7 @@ class Runner:
             has, inside = self.mine.has(), {}
             if self.value is not None:
                 got["bundles"] = self.bundles_view(key[0], [dict(r) for r in got["rows"]], has, now)
-                inside = {x["s"]: (x, len(b["legs"])) for b in got["bundles"]["rows"] for x in b["legs"]}
+                inside = {x["s"]: (x, b["n"]) for b in got["bundles"]["rows"] for x in b["legs"] if not x["his"]}
             for r in got["rows"]:
                 x, n = inside.get(r["s"], (None, 0)) if r["side"] == "ask" else (None, 0)
                 if x is not None and r.get("risk_day") is not None:     # beside the other asks of its bundle: the cost of the money is shared
