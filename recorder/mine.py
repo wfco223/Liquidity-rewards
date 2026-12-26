@@ -58,6 +58,7 @@ import os
 import re
 import time
 
+from . import negrisk
 from .notices import EARNED_S, GONE_S, STOPPED_S, WHY, Notices
 from .shares import basis
 from .spots import WINDOWS, if_filled, own_estimates, pair_of
@@ -583,6 +584,38 @@ class Mine:
         return basis(self.net.get(slug, 0.0), [{"side": f[1], "qty": f[2], "price": f[3]}
                                                for f in sorted(self.tape.get(slug, {}).values())])
 
+    def has(self) -> list[tuple]:
+        """The shares he has, for recorder/negrisk.py. A price that is not
+        known is the middle of the book; with neither, the market is left
+        out (that is dust from before the record)."""
+        out = []
+        for slug, net in self.net.items():
+            price = self.paid_for(slug)
+            if price is None:
+                bids, asks = self.live.books.bids.get(slug), self.live.books.asks.get(slug)
+                if not bids or not asks:
+                    continue
+                price = (max(map(float, bids)) + min(map(float, asks))) / 2
+            out.append(negrisk.leg(slug, net, price))
+        return out
+
+    def paid_short(self, now: float) -> dict | None:
+        """The line at the top of the page: the last reward day that the
+        exchange posted, and the seven days before today. Owner,
+        2026-12-26: "I have to scroll down too far just to see how much I
+        got paid"."""
+        days: dict[str, float] = {}
+        for key, p in self.paid.items():
+            day = key.split("|", 1)[0]
+            days[day] = days.get(day, 0.0) + p["usd"]
+        today = reward_day(now)
+        week = reward_day(midnight(now) - 7 * 86400 + 43200)     # noon, so that a change of the clocks moves no day
+        if not days:
+            return None
+        last = max(days)
+        return {"day": last, "usd": round(days[last], 2),
+                "week": round(sum(v for d, v in days.items() if week <= d < today), 2)}
+
     def loose(self, now: float) -> int:
         """In how many markets he has shares that no order of his takes out
         (the same count as recorder/shares.py makes for its "free")."""
@@ -590,6 +623,8 @@ class Mine:
             return sum(o["qty"] for o in self.by_market.get(slug, ()) if o["side"] == side and not leaving(o, now))
         n = 0
         for slug, net in self.net.items():
+            if slug not in self.live.books.bids:                    # not watched: the Shares tab has no way out for it either
+                continue
             done, other = out(slug, "ask" if net > 0 else "bid"), pair_of(slug)
             if net < 0 and other in self.live.books.bids:           # short the other party too, or an ask on it
                 done += max(-self.net.get(other, 0.0), 0.0) + out(other, "ask")
@@ -895,7 +930,7 @@ class Mine:
     # -- what the page is sent -----------------------------------------------
     def view(self, now: float) -> dict:
         from .live import label
-        orders = []
+        orders, has = [], self.has()
         for rec in self.orders.values():
             slug = rec["s"]
             group, name = label(slug)
@@ -921,6 +956,8 @@ class Mine:
                 row.update(exit_price=f["rest_price"], exit_est_day=round(f["rest_est_day"], 4),
                            exit_pays=f["rest_kind"] == "pays",
                            flat=None if f["flat"] is None else round(f["flat"], 2))
+            neg = negrisk.fill(has, slug, rec["side"], rec["price"], rec["qty"]) if rec["price"] > 0 else None
+            row["neg"] = neg if neg and negrisk.matters(neg) else None
             orders.append(row)
         orders.sort(key=lambda r: -r["est_day"])
         return {"now_ms": int(now * 1000), "read_at_ms": int(self.read_at * 1000),
@@ -928,6 +965,8 @@ class Mine:
                 "orders": orders, "est_day": round(sum(r["est_day"] for r in orders), 4),
                 "events": list(self.events)[::-1][:100], "days": self.days(now),
                 "notices": self.notice_rows(),
+                "money": negrisk.book(has, [r for r in self.orders.values() if r["price"] > 0 and not leaving(r, now)])
+                if self.net_at else None, "free_usd": self.free_usd,
                 "own": self.net, "own_at_ms": int(self.net_at * 1000),
                 "calibration": self.calibration()}
 

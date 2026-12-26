@@ -24,6 +24,8 @@
   .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--dim); flex: none; }
   .dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad); }
   .sub { color: var(--dim); font-size: 13px; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  #paid { display: block; width: 100%; margin-top: 8px; padding: 8px 12px; text-align: left; font-variant-numeric: tabular-nums; touch-action: manipulation; }
+  #paid small { color: var(--dim); font-size: 13px; }
   .note { color: var(--warn); font-size: 13px; margin-top: 4px; }
   h2 { font-size: 15px; margin: 18px 0 6px; display: flex; justify-content: space-between; align-items: baseline; }
   h2 span { color: var(--dim); font-weight: 400; font-size: 13px; font-variant-numeric: tabular-nums; }
@@ -154,6 +156,7 @@
   <header>
     <div class="state"><span class="dot" id="dot"></span><span id="state">Connecting</span></div>
     <div class="sub" id="sub">&nbsp;</div>
+    <button type="button" id="paid" hidden></button>
     <div class="note" id="note" hidden></div>
     <div class="said" id="osaid2" role="status" hidden></div>
   </header>
@@ -217,11 +220,13 @@
 
   <section id="tab-mine" hidden>
     <p class="lead" id="mlead">Waiting for the first read of your orders.</p>
+    <p class="lead" id="mmoney" hidden></p>
+    <h2 id="mpaidh">Paid <span id="mpaidat"></span></h2>
+    <div class="card" id="mdays"><div class="empty">No day is measured yet.</div></div>
+    <h2>Orders</h2>
     <div class="card" id="mine"><div class="empty">No data yet.</div></div>
     <h2>Predicted against measured</h2>
     <div class="card" id="mcalib"><div class="empty">No order has rested for 10 minutes yet.</div></div>
-    <h2>Measured against paid <span id="mpaidat"></span></h2>
-    <div class="card" id="mdays"><div class="empty">No day is measured yet.</div></div>
     <h2>Changes</h2>
     <div class="card" id="mevents"><div class="empty">No change since the server started.</div></div>
     <footer>
@@ -236,6 +241,7 @@
 
   <section id="tab-own" hidden>
     <p class="lead" id="hlead">Waiting for the first read of your shares.</p>
+    <p class="lead" id="hmoney" hidden></p>
     <div class="card" id="held"><div class="empty">No data yet.</div></div>
     <footer id="hfoot"></footer>
   </section>
@@ -342,6 +348,7 @@
   }
 
   // ---- the header --------------------------------------------------------
+  function dayName(day) { return new Date(day + 'T12:00:00Z').toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' }); }
   function header(d) {
     var st = d.status || {}, m = st.markets || {}, lag = st.lag_ms || {};
     var age = st.last_frame_age_s, conns = st.connections || {}, live = 0, used = 0;
@@ -363,6 +370,9 @@
     if (st.store && st.store.saved_ms) parts.push('saved ' + clock(st.store.saved_ms));
     $('sub').textContent = parts.join(' · ');
     $('sub').hidden = S.tab !== 'live';          // the recorder's own numbers: on the Live tab only
+    var pd = st.paid;
+    $('paid').hidden = !pd;
+    if (pd) $('paid').replaceChildren(el('b', '', 'Paid ' + money(pd.usd)), document.createTextNode(' for ' + dayName(pd.day).split(', ')[1] + ' '), el('small', '', '· 7 days: ' + money(pd.week)));
     var notes = [];
     if (st.note) notes.push(st.note);
     if (st.files && st.files.files_lost) notes.push(st.files.files_lost + ' files lost');
@@ -722,6 +732,18 @@
     return out;
   }
   var SHORT = { 'States': '', 'Democratic nominee': 'Dem nominee', 'Republican nominee': 'Rep nominee' };
+  // negative risk (recorder/negrisk.py): in one event only one outcome can win, so the exchange does not hold the money of each market
+  function negWords(n) { return n.take >= 0.005 ? 'takes ' + money(n.take) + ', not ' + money(n.alone) : n.take <= -0.005 ? 'gives ' + money(-n.take) + ' back' : 'takes no money'; }
+  function moneyLine(p, m, free, orders) {
+    p.hidden = !m;
+    if (!m) return;
+    var t = [orders ? 'Money in shares: ' : 'Money that the shares hold: ', [money(m.now)]];
+    if (orders) t.push('. If every order fills: ', [money(m.most)]);
+    if (free != null) t.push('. Free now: ', [money(free)]);
+    var saves = orders ? m.most_saves : m.now_saves;
+    t.push('. Negative risk ', saves >= 0.5 ? ['saves ' + money(saves)] : 'saves nothing here now', saves >= 0.5 ? (orders ? ' of that, if every order fills.' : ' of that.') : ': it helps only when you are short more than one outcome of an event.');
+    p.replaceChildren.apply(p, t.map(function (x) { return typeof x === 'string' ? document.createTextNode(x) : el('b', '', x[0]); }));
+  }
   function spotRow(r) {
     var held = heldWords(r), n = el('div', 'spot' + (held.length ? ' mine' : '')), top = el('div', 'pair'), low = el('div', 'pair');
     var nm = el('b', '', (r.group === 'States' ? r.name.replace('Democrat', 'Dem').replace('Republican', 'Rep') : r.name) + ' ');
@@ -732,9 +754,10 @@
     low.appendChild(el('span', 'pct', r.kind !== 'pays' ? money(r.cost) + ' order' : r.exit_price == null ? 'No exit price now'
       : 'Exit at ' + pc(r.exit_price) + ': ' + (r.exit_pays ? money(r.exit_est_day) + ' a day' : '$0')));
     n.appendChild(top); n.appendChild(low);
-    if (held.length) {
+    if (held.length || r.neg) {
       var h = el('div', 'held');
       held.forEach(function (t) { h.appendChild(el('span', 'tag', t)); });
+      if (r.neg) h.appendChild(el('span', 'tag ok', 'Negative risk: a fill ' + negWords(r.neg)));
       n.appendChild(h);
     }
     n.tabIndex = 0; n.setAttribute('role', 'button');
@@ -763,6 +786,7 @@
     if (r.exit_price != null) add('Exit order at ' + pc(r.exit_price), r.exit_pays ? money(r.exit_est_day) + ' a day' : 'earns nothing now');
     if (r.ev == null) add('If filled, get out at once', r.flat == null ? 'not possible now' : signed(r.flat));
     add('Money for the order', money(r.cost));
+    if (r.neg) add('With negative risk, a fill', negWords(r.neg));
     add('Your part of the side', (Math.round(r.share * 1000) / 10) + '%');
     add('Shares ahead of you', shares(r.ahead));
     add('Price move, last hour', (Math.round(r.range_c * 10) / 10) + '¢');
@@ -886,6 +910,7 @@
         lead.appendChild(typeof x === 'string' ? document.createTextNode(x) : el('b', '', x[0]));
       });
     }
+    moneyLine($('mmoney'), d.money, d.free_usd, true);
     var frag = document.createDocumentFragment();
     d.orders.forEach(function (r) {
       var c = el('div', 'spot'), top = el('div', 'top'), nm = el('b', '', r.name + ' ');
@@ -912,6 +937,7 @@
         c.appendChild(el('div', 'l3', 'If filled: exit order at ' + pc(r.exit_price) + (r.exit_pays ? ' earns ' + fine(r.exit_est_day, 4) + ' a day' : ' earns nothing now')
           + ' · ' + (r.flat == null ? 'no way out at once in the books' : 'out at once: ' + signed(r.flat))));
       }
+      if (r.neg) c.appendChild(el('div', 'l3', 'Negative risk: a fill ' + negWords(r.neg) + '.'));
       if (O.on) c.appendChild(cancelButton(r));
       c.addEventListener('click', function () { openBook(r.s, null, { side: r.side }); });
       frag.appendChild(c);
@@ -937,9 +963,9 @@
     $('mcalib').replaceChildren(frag);
 
     frag = document.createDocumentFragment();
-    d.days.forEach(function (day) {
+    (S.dAll ? d.days : d.days.slice(0, 3)).forEach(function (day) {
       var row = el('div', 'spot'), top = el('div', 'top');
-      top.appendChild(el('b', '', day.day + (day.open ? ' (not complete)' : '')));
+      top.appendChild(el('b', '', dayName(day.day) + (day.open ? ' (not complete)' : '')));
       top.appendChild(el('span', 'money', day.paid == null ? 'not posted' : 'paid ' + fine(day.paid, 4)));
       top.appendChild(el('span', 'what', 'measured ' + fine(day.est, 6) + ' in ' + day.hours + ' of 24 hours'));
       top.appendChild(el('span', 'pct', day.ratio == null ? '' : 'paid ÷ measured: ' + Math.round(day.ratio * 100) + '%'));
@@ -957,6 +983,12 @@
       frag.appendChild(row);
     });
     if (!d.days.length) frag.appendChild(el('div', 'empty', 'No day is measured yet.'));
+    if (d.days.length > 3) {
+      var db = el('button', 'more', S.dAll ? 'Show the last 3 days' : 'Show all ' + d.days.length + ' days');
+      db.type = 'button';
+      db.addEventListener('click', function () { S.dAll = !S.dAll; drawMine(S.mine); });
+      frag.appendChild(db);
+    }
     $('mdays').replaceChildren(frag);
     $('mpaidat').textContent = d.paid_at_ms ? 'payouts read at ' + clock(d.paid_at_ms) : 'payouts not read yet';
 
@@ -1060,6 +1092,7 @@
       if (n) lead.appendChild(el('b', '', money(d.in_shares) + ' in shares'));
       lead.appendChild(document.createTextNode((n ? '' : 'You have no shares now') + (d.free_usd == null ? '' : ' · ' + money(d.free_usd) + ' free') + '. Read at ' + clock(d.read_at_ms) + '.' + (d.error ? ' ' + d.error : '')));
     }
+    moneyLine($('hmoney'), n ? d.money : null, null, false);
     d.rows.forEach(function (r) { frag.appendChild(ownRow(r)); });
     if (!n) frag.appendChild(el('div', 'empty', d.read_at_ms ? 'When an order fills, its shares are here.' : 'No data yet.'));
     $('held').replaceChildren(frag);
@@ -1263,6 +1296,7 @@
   $('tabb-live').addEventListener('click', function () { setTab('live'); });
   $('tabb-mine').addEventListener('click', function () { setTab('mine'); });
   $('tabb-own').addEventListener('click', function () { setTab('own'); });
+  $('paid').addEventListener('click', function () { setTab('mine'); window.scrollTo(0, 0); });
   ['bid', 'ask'].forEach(function (k) {
     $('r-' + k).addEventListener('click', function () { S.rside = k; S.rAll = false; try { localStorage.setItem('rec_side', k); } catch (e) {} drawSpots(); });
   });

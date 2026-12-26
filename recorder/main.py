@@ -73,7 +73,7 @@ from .mine import EARNINGS_EVERY_S, MINE_EVERY_S, Account, Mine, leaving, reward
 from .sink import Chunk, GitHubStore, LocalStore, Spool, iso
 from .small import SmallChunk
 from .spots import PAST_EVERY_S, WINDOWS, Past, levels_of, new_order, pair_of, rows as spot_rows
-from . import drops, handover, pools, private, refill, shares, summary, value
+from . import drops, handover, negrisk, pools, private, refill, shares, summary, value
 from .terms import HOST as TERMS_HOST, Terms
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -617,6 +617,8 @@ class Runner:
         out["refill"] = dict(self.refill)
         out["handover"] = dict(self.handover)
         out["orders"] = dict(self.orders_say)
+        if self.mine is not None:           # only a page with a key has it (run)
+            out["paid"] = self.mine.paid_short(time.time())
         return out
 
     async def terms_loop(self) -> None:
@@ -952,7 +954,14 @@ class Runner:
         if self.mine is not None:           # only a page with a key has it (run): what he owns and has on order there
             got["own_read"] = self.mine.net_at > 0
             got["loose"] = self.mine.loose(now)
+            has = self.mine.has()
             for r in got["rows"]:
+                neg = negrisk.fill(has, r["s"], r["side"], r["price"], r["qty"])
+                r["neg"] = neg if negrisk.matters(neg) else None
+                if r["neg"] and r.get("fill_cost") is not None:     # less money tied up by a fill costs less
+                    less = min((neg["alone"] - max(neg["take"], 0.0)) * value.COC_DAY * value.TIED_DAYS, r["fill_cost"])
+                    r["fill_cost"] = round(r["fill_cost"] - less, 2)
+                    r["risk_day"] = round(max(r["risk_day"] - r["fill_day"] * less, 0.0), 4)
                 his = [o for o in self.mine.by_market.get(r["s"], ()) if not leaving(o, now)]
                 r["own"] = self.mine.net.get(r["s"], 0.0)
                 r["my"] = [{k: o[k] for k in ("side", "price", "qty")} for o in his]
@@ -1099,7 +1108,8 @@ class Runner:
             rows.append(row)
         rows.sort(key=lambda r: -r["worth"])
         return {"now_ms": int(now * 1000), "read_at_ms": int(m.net_at * 1000), "error": m.error,
-                "free_usd": m.free_usd, "in_shares": total, "used": used, "rows": rows}
+                "free_usd": m.free_usd, "in_shares": total, "used": used, "rows": rows,
+                "money": negrisk.book(m.has(), [])}
 
     def _err(self, text: str) -> None:
         self.errors.append(f"{iso(time.time())} {text}"[:240])
@@ -1217,6 +1227,10 @@ class TapSide:
 
     def paid(self, slug: str) -> float | None:
         return self._there(self.r.mine.paid_for, slug)
+
+    def negative(self, slug: str, side: str, price: float, qty: float) -> dict:
+        """What a fill takes of his money, with negative risk and without."""
+        return self._there(lambda: negrisk.fill(self.r.mine.has(), slug, side, price, qty))
 
     def changed(self) -> None:
         self._there(lambda: self.r.mine.stir(time.time()))
