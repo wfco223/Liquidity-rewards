@@ -107,17 +107,24 @@ class Build(unittest.TestCase):
         plain, _no = self.build([row(1), row(2)])
         self.assertGreaterEqual(g["adds"], plain[0]["ev"] - 1e-9)
 
-    def test_an_exit_ask_takes_no_money_and_its_fill_is_no_loss(self):
+    def test_an_exit_ask_shares_no_money_so_it_makes_no_bundle(self):
         has = [negrisk.leg(f"{EV}-n3", 100, .3)]
         ask = {"price": .35, "qty": 100.0, "est_day": .1, "intent": "SELL_LONG"}
-        good, _no = self.build([row(1), row(3)], has=has, his={f"{EV}-n3": [ask]}, owns=[f"{EV}-n3"])
-        x = good[0]["legs"][0]
-        self.assertEqual((x["his"], x["money"], x["ev"]), ("exit", 0.0, .1))
-        self.assertAlmostEqual(good[0]["alone"], 50.0, 1)
+        kw = {"has": has, "his": {f"{EV}-n3": [ask]}, "owns": [f"{EV}-n3"]}
+        self.assertEqual(self.build([row(1), row(3)], **kw), ([], []))
+        good, _no = self.build([row(1), row(2), row(3)], **kw)
+        self.assertEqual([x["name"] for x in good[0]["legs"]], ["N1", "N2"])
 
-    def test_shares_that_he_holds_without_an_ask_are_named(self):
+    def test_every_bundle_takes_less_than_its_asks_alone(self):
+        ask = {"price": .2, "qty": 60.0, "est_day": .25, "intent": "BUY_SHORT"}
+        for his in ({}, {f"{EV}-n3": [ask]}, {f"{EV}-n2": [ask], f"{EV}-n3": [ask]}):
+            for g in self.build([row(i) for i in range(1, 5)], his=his)[0]:
+                self.assertGreaterEqual(g["n"], 2)
+                self.assertGreater(g["alone"] - g["money"], 1.0)
+
+    def test_shares_that_he_holds_are_not_offered(self):
         good, _no = self.build([row(1), row(2), row(3)], owns=[f"{EV}-n3"])
-        self.assertEqual((len(good[0]["legs"]), good[0]["yours"]), (2, ["N3"]))
+        self.assertEqual(len(good[0]["legs"]), 2)
 
     def test_nothing_to_add_to_two_of_his(self):
         ask = {"price": .2, "qty": 60.0, "est_day": .25, "intent": "BUY_SHORT"}

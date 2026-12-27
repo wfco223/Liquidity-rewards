@@ -74,22 +74,24 @@ def options_of(row: dict, size: float, estimate, fill_cost) -> list[dict]:
 
 def his_legs(orders: list[dict], net: float, paid: float | None, row: dict | None, slug: str, name: str, fill_cost) -> list[dict]:
     """What he has already in one market of the bundle: his asks that
-    rest, and the shares that he is short. `orders`: his asks there. An
-    ask that sells shares he holds takes no money, and its fill is no loss."""
+    rest and would make him short, and the shares that he is short.
+    `orders`: his asks there. An ask that sells shares he holds takes no
+    money, so it shares none: it is no part of a bundle."""
     out = []
     if net < 0 and paid is not None:
         out.append({"s": slug, "name": name, "price": paid, "qty": -net, "money": -net * (1.0 - paid), "behind": 0, "reward": 0.0,
                     "fill_day": 0.0, "gain": 0.0, "on": 1.0, "his": "short"})
     for o in orders:
+        if o.get("intent") == "SELL_LONG":
+            continue
         tick = row["tick"] if row else 0.01
         off = o["price"] - row["price"] if row else 0.0
         fills = (row.get("fill_day") or 0.0) * place(tick, max(off, 0.0)) if row else 0.0
-        out_of = o.get("intent") == "SELL_LONG"
         money = o["qty"] * (1.0 - o["price"])
-        lost = 0.0 if out_of else max(fill_cost("ask", o["price"], o["qty"], tick) - money * COC_DAY * TIED_DAYS, 0.0)
-        out.append({"s": slug, "name": name, "price": o["price"], "qty": o["qty"], "money": 0.0 if out_of else money,
+        lost = max(fill_cost("ask", o["price"], o["qty"], tick) - money * COC_DAY * TIED_DAYS, 0.0)
+        out.append({"s": slug, "name": name, "price": o["price"], "qty": o["qty"], "money": money,
                     "behind": 0, "reward": o["est_day"], "fill_day": fills, "gain": o["est_day"] - fills * lost,
-                    "on": 0.0 if out_of else 1.0 - math.exp(-fills * TIED_DAYS), "his": "exit" if out_of else "ask"})
+                    "on": 1.0 - math.exp(-fills * TIED_DAYS), "his": "ask"})
     return out
 
 
@@ -160,9 +162,11 @@ def build(by_size: dict[float, list[dict]], has: list[tuple], his: dict[str, lis
 
     Owner, 2026-12-26: "if I already have an ask, that should be included
     since I'm already in the bundle". So his asks and the shares that he
-    is short are in it as they are, and the page offers what to add."""
+    is short are in it as they are, and the page offers what to add. And
+    "Only do bundles where the money is shared. Otherwise it's just a
+    regular market": two outcomes or more that each take money."""
     events: dict[str, dict[str, list[dict]]] = {}
-    groups, there, held = {}, {}, {}
+    groups, there = {}, {}
     prices = {x[0]: (x[1], x[2]) for x in has}
     for size, rows in by_size.items():
         for r in rows:
@@ -171,12 +175,10 @@ def build(by_size: dict[float, list[dict]], has: list[tuple], his: dict[str, lis
                 continue                            # it is not known that only one can win
             groups[event] = (r["group"], r["name"].split(",")[0] if r["group"] == "States" else r["group"])
             net, paid = prices.get(r["s"], (0.0, None))
-            if his.get(r["s"]) or net <= -1.0:
-                there.setdefault(event, {}).setdefault(
-                    r["s"], his_legs(his.get(r["s"], []), net if net <= -1.0 else 0.0, paid, r, r["s"], r["name"], fill_cost))
-            elif r["s"] in owns:
-                held.setdefault(event, {})[r["s"]] = r["name"]           # to sell them is on the Shares tab
-            else:
+            mine = his_legs(his.get(r["s"], []), net if net <= -1.0 else 0.0, paid, r, r["s"], r["name"], fill_cost)
+            if mine:
+                there.setdefault(event, {}).setdefault(r["s"], mine)
+            elif r["s"] not in owns and not his.get(r["s"]):            # an ask on shares that he holds only sells them
                 more = options_of(r, size, estimate, fill_cost)
                 if more:
                     events.setdefault(event, {}).setdefault(r["s"], []).extend(more)
@@ -184,15 +186,13 @@ def build(by_size: dict[float, list[dict]], has: list[tuple], his: dict[str, lis
     for event in {**events, **there}:
         options, mine = events.get(event, {}), [x for part in there.get(event, {}).values() for x in part]
         add = best(options, mine)
-        if not add and len({x["s"] for x in mine}) < 2:
+        legs = [*mine, *add]
+        if len({x["s"] for x in legs}) < 2:         # one ask shares its money with nothing: a regular market
             every = [max((x for x in o if not x["behind"]), key=lambda x: x["money"], default=None) for o in options.values()]
             every = [x for x in every if x is not None]
             if len(every) > 2:
                 no.append({"name": groups[event][1], "n": len(every), "reward": round(sum(x["reward"] for x in every), 4),
                            "ev": round(ev(every), 4)})
-            continue
-        legs = [*mine, *add]
-        if len({x["s"] for x in legs}) < 2:
             continue
         shorts = [x for x in mine if x["his"] == "short"]
         money, part = average_held(legs) - average_held(shorts), sum(x["on"] * x["money"] for x in legs if x.get("his") != "short")
@@ -200,14 +200,13 @@ def build(by_size: dict[float, list[dict]], has: list[tuple], his: dict[str, lis
             x["share"] = COC_DAY * money * x["on"] * x["money"] / part if part and x.get("his") != "short" else 0.0
             x["ev"] = x["gain"] - x["share"]
         total = ev(legs)
-        opens = [x for x in legs if x.get("his") not in ("short", "exit")]
+        opens = [x for x in legs if x.get("his") != "short"]
         shares = [x for x in has if negrisk.event_of(x[0]) == event]
         fills = [negrisk.leg(x["s"], -x["qty"], x["price"]) for x in legs if x.get("his") != "short"]
         out.append({"event": event, "group": groups[event][0], "name": groups[event][1], "ev": round(total, 4),
                     "adds": round(total - ev(mine), 4), "n": len({x["s"] for x in legs}),
                     "reward": round(sum(x["reward"] for x in legs), 4), "money": round(most(legs, has, event), 2),
                     "alone": round(sum(x["money"] for x in opens), 2), "all": round(negrisk.held([*shares, *fills]), 2),
-                    "yours": sorted(held.get(event, {}).values()),
                     "legs": [{"his": x.get("his", ""), **{k: (round(x[k], 4) if isinstance(x[k], float) else x[k])
                               for k in ("s", "name", "price", "qty", "money", "reward", "ev", "fill_day", "behind", "share")}} for x in legs]})
     return sorted(out, key=lambda b: (-b["adds"], -b["ev"])), sorted(no, key=lambda b: -b["ev"])

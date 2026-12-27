@@ -840,7 +840,7 @@
     c.appendChild(top); c.appendChild(low);
     old.forEach(function (x) {
       var l = el('div', 'l3'), who = x.name.split(', ').pop().replace(/^Democrat$/, 'Dem').replace(/^Republican$/, 'Rep');
-      l.appendChild(el('span', 'tag ok', x.his === 'short' ? 'You are short' : x.his === 'exit' ? 'Your exit ask' : 'Your ask'));
+      l.appendChild(el('span', 'tag ok', x.his === 'short' ? 'You are short' : 'Your ask'));
       l.appendChild(document.createTextNode(' ' + who + ': ' + exact(x.qty) + ' at ' + pc(x.price) + (x.his === 'short' ? '' : ' · reward ' + money(x.reward) + ' a day · EV ' + minus(x.ev) + ' a day')));
       c.appendChild(l);
     });
@@ -855,7 +855,6 @@
       }, { side: 'ask', price: x.price, qty: x.qty }); });
       c.appendChild(w);
     });
-    if (b.yours.length) c.appendChild(el('div', 'l3', 'You own shares of ' + b.yours.join(', ') + '. An ask there sells them: see the Shares tab.'));
     return c;
   }
   function drawBundles(box, d, bn) {
@@ -865,14 +864,7 @@
     if (!bn) frag.appendChild(el('div', 'empty', 'The bundles need the fill numbers and your orders. They are not read yet.'));
     else {
       bn.rows.forEach(function (b) { frag.appendChild(bundleRow(b)); });
-      bn.no.forEach(function (b) {
-        var c = el('div', 'spot'), top = el('div', 'pair'), nm = el('b', '', b.name + ' ');
-        nm.appendChild(el('small', '', b.n + ' asks'));
-        top.appendChild(nm); top.appendChild(el('span', 'money' + (below(b.ev) ? ' neg' : ''), 'EV ' + minus(b.ev) + ' a day'));
-        c.appendChild(top);
-        c.appendChild(el('div', 'l3', 'No good bundle now. An ask on each of them earns ' + money(b.reward) + ' a day together, and fills cost more than that.'));
-        frag.appendChild(c);
-      });
+      if (bn.no.length) frag.appendChild(el('div', 'empty', 'No good bundle now: ' + bn.no.map(function (b) { return b.name; }).join(', ') + '. Fills cost more there than the asks earn.'));
       if (!bn.rows.length && !bn.no.length) frag.appendChild(el('div', 'empty', 'No event has two asks that earn more than they cost.'));
     }
     box.replaceChildren(frag);
