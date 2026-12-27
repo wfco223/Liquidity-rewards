@@ -359,7 +359,7 @@ class MarketList(unittest.TestCase):
         got = main.parse_markets(text)
         named = [ln.split("#")[0].strip() for ln in text.splitlines() if ln.split("#")[0].strip()]
         self.assertEqual(got, named)                         # nothing dropped, no repeats
-        self.assertEqual(len(got), 162)
+        self.assertEqual(len(got), 167)
         conns, over = main.plan(got)
         self.assertEqual((len(conns), over), (1, []))
 

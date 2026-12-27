@@ -83,6 +83,8 @@ PAGE_POLICY = ("Content-Security-Policy: default-src 'none'; script-src 'unsafe-
                "form-action 'none'; frame-ancestors 'none'\r\n")
 
 NAMES = {
+    "abdels": "Abdul El-Sayed", "brikem": "Brian Kemp", "johmce": "John McEntee",
+    "rapwar": "Raphael Warnock", "robsan": "Rob Sand",
     "aleocc": "Alexandria Ocasio-Cortez", "andbes": "Andy Beshear", "dontru": "Donald Trump",
     "dontrujr": "Donald Trump Jr.", "dwajoh": "Dwayne Johnson", "elomus": "Elon Musk",
     "gavnew": "Gavin Newsom", "gleyou": "Glenn Youngkin", "jamtal": "James Talarico",
