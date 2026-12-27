@@ -54,7 +54,7 @@ def options_of(row: dict, size: float, estimate, fill_cost) -> list[dict]:
     it, the same part of it as in the book now."""
     if row["side"] != "ask" or row["kind"] != "pays" or row.get("risk_day") is None:
         return []
-    sure = row["expect"]
+    sure = row["hold"]
     out, tick = [], row["tick"]
     for i in range(STEPS + 1):
         price = round(row["price"] + i * tick, 4)

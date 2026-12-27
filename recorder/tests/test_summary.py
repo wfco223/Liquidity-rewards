@@ -10,7 +10,7 @@ from recorder.tests.test_live import get
 
 def spot(s, name, rate_now, **more):
     return {"s": s, "name": name, "group": "States", "side": "bid", "kind": "pays", "stable": True,
-            "price": 0.5, "qty": 200.0, "cost": 100.0, "est_day": rate_now, "expect": rate_now, "flat": 0.0,
+            "price": 0.5, "qty": 200.0, "cost": 100.0, "est_day": rate_now, "hold": rate_now, "flat": 0.0,
             "exit_est_day": 0.1, **more}
 
 
@@ -41,7 +41,7 @@ class Building(unittest.TestCase):
                 spot("m-d", "Costly to leave", 5.0, flat=-30.0),
                 spot("m-e", "No way out known", 5.0, flat=None),
                 spot("m-f", "Short side", 5.0, kind="wall"),
-                spot("m-g", "Paid nothing on average", 0.5, expect=0.0, avg_6h=0.0, lo_6h=0.0, hi_6h=0.0, on_6h=0.0, min_6h=360.0)]
+                spot("m-g", "Paid nothing on average", 0.5, hold=0.0, avg_6h=0.0, lo_6h=0.0, hi_6h=0.0, on_6h=0.0, min_6h=360.0)]
 
     def test_the_markets_he_is_not_in_the_best_first(self):
         got = summary.build(STATUS, self.rows(), MINE, {"m-oh", "m-tx"}, 1000, True)

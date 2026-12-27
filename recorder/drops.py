@@ -86,6 +86,8 @@ SIZES = 20                    # more shares are tried in this many parts of the 
 ALONE_S = 3 * 3600.0          # a support order is not needed after this long without a need for it
 COMES_BACK = 0.5
 STARTS = 2                    # a market that began to pay this many times in the last hour "starts and stops"
+DAY_S = 86400.0
+WORN_DAY = 0.01               # an old order that costs this much more a day than it earns
 CLOSING = ("SELL_LONG", "SELL_SHORT")      # an order that takes shares out: its fill is no cost, and it is not cancelled
 OTHER = {"bid": "ask", "ask": "bid"}
 AN = {"bid": "a bid", "ask": "an ask"}
@@ -590,6 +592,31 @@ def not_needed(m: dict, side: str, held_for) -> dict | None:
                 "why": f"This order holds the {side} side at its minimum of {count(target)} shares, and the side does not need it: it has {count(have)} "
                        f"without this order, and it had enough for the last {span_words(ALONE_S / 60.0)}.", "say": say}
     return None
+
+
+def worn_out(m: dict, o: dict) -> dict | None:
+    """An order that rested for a day or more and now earns less than its
+    fills cost, as a row; else None: an order that is worth something
+    stays (spots.long_run has the week that this comes from). An order
+    that takes shares out is not judged by its reward."""
+    life = o.get("life_s") or 0.0
+    if life < DAY_S or o.get("holds") or o.get("intent") in CLOSING or m["term"] is None:
+        return None
+    first, plan = o.get("first_day"), (o.get("pred") or {}).get("day")
+    was = first[1] if first else plan
+    best = now_of(m)["best"][o["side"]]
+    now, cost = max(o["est_day"], o.get("lately") or 0.0), fills_cost(m, o, best)
+    if was is None or cost - now < WORN_DAY:
+        return None
+    behind = best is not None and abs(best - o["price"]) >= m["tick"] / 2
+    n = max(round(life / DAY_S), 1)
+    why = (f"{'It earned' if first else 'It was expected to earn'} {usd(was)} a day at the start, {n} day{'s' if n != 1 else ''} ago. "
+           + (f"Other people now have a better price: {cents(best)}." if behind else
+              f"Now you have {100 * (o.get('share') or 0.0):.0f}% of the side."))
+    return {"side": o["side"], "state": "worn", "was": was, "now": o["est_day"], "gain": 0.0, "risk": 0.0, "fix": [], "since_ms": 0,
+            "order": o["id"], "orders": [{k: o[k] for k in ("id", "side", "price", "qty")}], "cancel": o["id"],
+            "money": held_money(o), "pool": m["term"].get("side_pool") or 0.0, "target": m["term"]["target"], "have": now_of(m)["have"],
+            "why": why, "say": f"It earns {usd(now)} a day now, and its fills cost about {usd(cost)} a day. You can cancel it."}
 
 
 def held_money(o: dict) -> float:

@@ -61,7 +61,7 @@ import time
 from . import negrisk
 from .notices import EARNED_S, GONE_S, STOPPED_S, WHY, Notices
 from .shares import basis
-from .spots import WINDOWS, expected, if_filled, learn, own_estimates, pair_of
+from .spots import WINDOWS, expected, LATER_S, SEEN_MS, if_filled, learn, long_run, own_estimates, pair_of
 from .words import count
 
 TRADE_API = "https://api.polymarket.us"
@@ -90,7 +90,7 @@ FILLS_KEEP, SEEN_KEEP = 300, 3000
 TAPE_KEEP, TAPE_S = 400, 2 * 86400.0      # his trades in one market; and those of a market he has no shares in
 QTY_EPS = 0.005
 # what an order keeps when it leaves the list, and has again when it is back
-GOES_ON = ("first_ms", "earned", "life_s", "paid_s", "pred", "est_at_place", "found", "cancel_ms", "holds", "first_day")
+GOES_ON = ("first_ms", "earned", "life_s", "paid_s", "pred", "est_at_place", "found", "cancel_ms", "holds", "first_day", "later")
 GAP_MAX_S = 300.0
 EVENTS_KEEP = 300
 DONE_KEEP = 300
@@ -699,6 +699,10 @@ class Mine:
             if leaving(rec, now):
                 continue
             self._first_day(rec, dt)
+            if (rec.get("life_s") or 0.0) >= LATER_S:           # its long run: [dollars, seconds]
+                later = rec.setdefault("later", [0.0, 0.0])
+                later[0] += rec["est_day"] * dt / DAY_S
+                later[1] += dt
             rec["life_s"] = rec.get("life_s", 0.0) + dt
             if rec["est_day"] > 0:
                 usd = rec["est_day"] * dt / 86400.0
@@ -805,6 +809,12 @@ class Mine:
                         got.append((p["part"], d[0] * p["raw"] / p["day"] if p["day"] > 0 else 0.0, d[1]))
             self._learned = (now, learn(got))
         return self._learned[1]
+
+    def fade(self) -> float:
+        """What an order earns in the long run, as a part of its first 24
+        hours (spots.long_run)."""
+        return long_run([(r["first_day"][1] * r["later"][1] / DAY_S, r["later"][0]) for r in [*self.orders.values(), *self.done]
+                         if r.get("later") and r.get("first_day") and not r.get("holds") and (r.get("first_ms") or 0) >= SEEN_MS])
 
     @staticmethod
     def _graded(rec: dict) -> list | None:

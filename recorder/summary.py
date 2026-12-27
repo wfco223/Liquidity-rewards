@@ -50,7 +50,7 @@ def spots_not_in(rows: list[dict], mine_markets: set[str]) -> list[dict]:
             continue
         has = r.get("avg_6h") is not None
         rate = r["avg_6h"] if has else r["est_day"]
-        risk, sure = r.get("risk_day") or 0.0, r["expect"]
+        risk, sure = r.get("risk_day") or 0.0, r["hold"]
         if sure - risk <= 0:
             continue
         less = lambda x: round(max(x - risk, 0.0), 4)  # noqa: E731

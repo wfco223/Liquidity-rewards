@@ -361,6 +361,12 @@ class Expected(unittest.TestCase):
         self.assertAlmostEqual(spots.expected(.125, None, 1.25, (1.4, 1.0, .8)), plain * 1.3)
         self.assertAlmostEqual(spots.expected(1.25, None, 1.25, (1.4, 1.0, .8)), 1.25 * .6 * .8)
 
+    def test_the_long_run_comes_from_the_recorded_week_and_then_from_his_newer_orders(self):
+        self.assertAlmostEqual(spots.long_run(), (5.72 + 6) / (8.89 + 6), places=4)
+        self.assertGreater(spots.long_run([(50.0, 50.0)]), .95)              # orders that go on as they began
+        self.assertLess(spots.long_run([(50.0, 5.0)]), .3)
+        self.assertEqual(spots.long_run([(1.0, 900.0)]), 1.2)
+
     def test_the_page_makes_the_same_sum(self):
         node = shutil.which("node")
         if node is None:

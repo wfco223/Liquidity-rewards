@@ -72,7 +72,7 @@ from .live import Live, Server, port_from
 from .mine import EARNINGS_EVERY_S, MINE_EVERY_S, Account, Mine, leaving, reward_day
 from .sink import Chunk, GitHubStore, LocalStore, Spool, iso
 from .small import SmallChunk
-from .spots import GRID, PAST_EVERY_S, WINDOWS, Past, expected, levels_of, new_order, pair_of, rows as spot_rows
+from .spots import GRID, PAST_EVERY_S, WINDOWS, Past, expected, levels_of, long_run, new_order, pair_of, rows as spot_rows
 from . import bundles, drops, handover, negrisk, pools, private, refill, shares, summary, value
 from .terms import HOST as TERMS_HOST, Terms
 
@@ -779,6 +779,10 @@ class Runner:
         """The correction of the predicted reward from his own orders (recorder/spots.py, learn)."""
         return self.mine.learned(time.time()) if self.mine is not None else (1.0, 1.0, 1.0)
 
+    def fade(self) -> float:
+        """What is left of the reward in the long run (recorder/spots.py, long_run)."""
+        return self.mine.fade() if self.mine is not None else long_run()
+
     def estimate_now(self, slug: str, side: str, price: float, qty: float, old_price: float = 0.0,
                      old_qty: float = 0.0) -> dict | None:
         """What one new order would earn a day: the average over the last
@@ -934,7 +938,7 @@ class Runner:
         news = [n["at"] for n in self.mine.notices.rows.values()] if self.mine is not None else []
         if self._widget_cache and now - self._widget_cache[0] < 10.0 and self._widget_cache[2] == news:
             return self._widget_cache[1]
-        rows = spot_rows(self.live, self.terms, summary.STAKE, 60.0, int(now * 1000), self.past, self.value, self.learned())
+        rows = spot_rows(self.live, self.terms, summary.STAKE, 60.0, int(now * 1000), self.past, self.value, self.learned(), self.fade())
         got = summary.build(self.status(), rows,
                             self.mine.view(now) if self.mine is not None else None,
                             {*self.mine.by_market, *self.mine.net} if self.mine is not None else set(),
@@ -952,7 +956,7 @@ class Runner:
         m, by_size = self.mine, {stake: rows}
         for size in GRID:
             if size < stake:
-                by_size[size] = spot_rows(self.live, self.terms, size, 60.0, int(now * 1000), self.past, self.value, self.learned())
+                by_size[size] = spot_rows(self.live, self.terms, size, 60.0, int(now * 1000), self.past, self.value, self.learned(), self.fade())
         his: dict[str, list[dict]] = {}
         for o in m.orders.values():
             if o["side"] == "ask" and o["price"] > 0 and not leaving(o, now):
@@ -979,8 +983,8 @@ class Runner:
         got = {"now_ms": int(now * 1000), "stake": stake, "window_min": window_min,
                "started_ms": int(self.started * 1000),
                "rows": spot_rows(self.live, self.terms, stake, window_min, int(now * 1000),
-                                 self.past, self.value, self.learned()),
-               "terms": self.terms.report(), "learned": self.learned(),
+                                 self.past, self.value, self.learned(), self.fade()),
+               "terms": self.terms.report(), "learned": self.learned(), "fade": self.fade(),
                "value": self.value_view()}
         if self.mine is not None:           # only a page with a key has it (run): what he owns and has on order there
             got["own_read"] = self.mine.net_at > 0
@@ -1070,7 +1074,7 @@ class Runner:
         out = {"now_ms": int(now * 1000), "read_at_ms": int(m.read_at * 1000), "error": m.error, "ready": ready, "ok": m.ok,
                "orders": len(resting), "earning": sum(1 for o in resting if o["pays"]), "loose": m.loose(now),
                "est_day": sum(o["est_day"] for o in resting), "best_day": best[0] if best else None,
-               "best_ms": best[1] * 1000 if best else 0, "rows": [], "yours": 0, "yours_day": 0.0, "other_day": 0.0}
+               "best_ms": best[1] * 1000 if best else 0, "rows": [], "old": [], "yours": 0, "yours_day": 0.0, "other_day": 0.0}
         if ready and m.ok:
             start = best[1] if best else int(now)
             was, own = m.earned_at(start) if best else {}, {}
@@ -1105,6 +1109,15 @@ class Runner:
                     r = drops.not_needed(mk, side, lambda o: self.past.held_for(slug, o, mk["tick"], mk["term"], now, drops.ALONE_S))
                     if r is not None:
                         out["rows"].append({"s": slug, "group": group, "name": name, **r})
+            shown = {o["id"] for r in out["rows"] for o in r["orders"]}
+            for o in resting:                       # a day or more old, and not worth its fills any more
+                if o["id"] in shown or o["s"] not in self.live.books.bids:
+                    continue
+                r = drops.worn_out(self._drops_market(o["s"], now), o)
+                if r is not None:
+                    group, name = label(o["s"])
+                    out["old"].append({"s": o["s"], "group": group, "name": name, **r})
+            out["old"].sort(key=lambda r: r["now"] - r["was"])
             out["rows"] = drops.together(out["rows"])
             if best:                                # what the rows do not show, so that all of it adds up
                 out["other_day"] = best[0] - out["est_day"] - out["yours_day"] - sum(r["was"] - r["now"] for r in out["rows"])

@@ -782,6 +782,7 @@
     heldWords(r).forEach(function (x) { add(x.indexOf(': ') > 0 ? x.split(': ')[0] : 'Shares', x.indexOf(': ') > 0 ? x.split(': ')[1] : x); });
     if (r.ev != null) add('Expected value', minus(r.ev) + ' a day');
     add('Reward expected, first 24 hours', money(r.pred) + ' a day');
+    if (r.ev != null) add('Reward in the long run', money(r.sure) + ' a day');
     add('Reward in the book now', money(r.est_day) + ' a day');
     if (r.avgd) {
       add('Reward, average', money(r.avg) + ' a day');
@@ -828,7 +829,7 @@
     para(box, '', ['Your part of the side: ', [(Math.round(r.share * 1000) / 10) + '%'], ' → ' + money(r.est_day) + ' a day now = ' + (Math.round(r.pct_day * 100) / 100) + '% a day on the money.']);
     para(box, '', ['Last ' + Math.round(Math.min(r.seen_min, 60)) + ' min: the midpoint moved ' + (Math.round(r.range_c * 10) / 10) + '¢, the best ' + side + ' price changed ' + r.moves + (r.moves === 1 ? ' time' : ' times') + ', ' + flowWords(r) + ', ' + r.trades + (r.trades === 1 ? ' trade' : ' trades') + ' in the market.']);
     var held = r.side === 'bid' ? 'you hold ' + shares(r.qty) + ' shares' : 'you are short ' + shares(r.qty) + ' shares';
-    if (r.ev != null) para(box, '', ['Expected value: ' + money(r.sure) + ' reward less ' + (r.less_day >= 0.005 ? money(r.less_day) + ' that your own order on this side then loses, less ' : '') + (Math.round(r.fill_day * 1000) / 1000) + ' fills a day × ' + money(r.fill_cost) + ' = ', [minus(r.ev) + ' a day'],
+    if (r.ev != null) para(box, '', ['Expected value: ' + money(r.sure) + ' reward in the long run, when the order stays, less ' + (r.less_day >= 0.005 ? money(r.less_day) + ' that your own order on this side then loses, less ' : '') + (Math.round(r.fill_day * 1000) / 1000) + ' fills a day × ' + money(r.fill_cost) + ' = ', [minus(r.ev) + ' a day'],
       '. The fills are counted on paper orders in the recorded trading of the markets like this one, and in this one. A fill is priced at what getting out brings some hours later, plus 0.5% a day of the money for 3 days.']);
     para(box, '', [['If the order fills'], ', ' + held + '. The largest loss is ' + money(r.cost) + ', if the result goes against you.']);
     if (r.exit_price != null) para(box, '', ['Way out 1, an exit order: rest the ' + (r.side === 'bid' ? 'ask' : 'bid') + ' at ' + pc(r.exit_price) + '. '
@@ -902,7 +903,7 @@
       hmax = Math.max(hmax, r.hmin);
       r.pct = r.cost ? r.pred / r.cost * 100 : 0;
       r.both_day = r.pred + (r.exit_est_day || 0);
-      r.sure = r.pred;
+      r.sure = r.pred * (d.fade || 1);          // in the long run, for an order that stays: other people join a side (long_run)
       r.ev = r.risk_day == null ? null : r.sure - (r.less_day || 0) - r.risk_day;
     });
     var fits = all.filter(function (r) {
@@ -925,7 +926,7 @@
     $('rlead').textContent = [money(d.stake).replace('.00', '') + ' order', S.kind === 'wall' ? 'side needs shares' : '', S.stable ? 'stable' : '', S.lowOut ? 'low cost to get out' : '',
       S.win === 'now' || !hmax ? 'the book now' : hmax >= full ? (S.win === '1h' ? '1-hour average' : '6-hour average')
         : 'average of ' + (hmax >= 90 ? (Math.round(hmax / 6) / 10) + ' hours' : Math.round(hmax) + ' min')].filter(Boolean).join(' · ');
-    $('rfoot').textContent = (d.value ? 'EV is the expected value: the reward expected for the first 24 hours, corrected by how your own orders did, less what fills cost. That cost comes from ' + Math.round(d.value.hours) + ' hours of recorded trading. ' : '') + 'These are estimates.'
+    $('rfoot').textContent = (d.value ? 'EV is the expected value: for an order that stays: the reward expected in the long run, corrected by how your own orders did, less what fills cost. That cost comes from ' + Math.round(d.value.hours) + ' hours of recorded trading. ' : '') + 'These are estimates.'
       + (t.error ? ' The last read of the reward terms failed.' : '') + (d.own_read === false ? ' What you own is not read yet.' : '');
     var frag = document.createDocumentFragment();
     (S.rAll ? list : list.slice(0, 25)).forEach(function (r) { frag.appendChild(spotRow(r)); });
@@ -1177,7 +1178,7 @@
     low.appendChild(el('span', 'what', r.orders.map(function (o) { return (o.side === 'bid' ? 'Bid ' : 'Ask ') + exact(o.qty) + ' at ' + pc(o.price); }).join(' · ')));
     if (!again && r.was >= 0.005) low.appendChild(el('span', 'pct', money(r.was) + ' \u2192 ' + (r.now >= 0.005 ? money(r.now) : '$0')));
     c.appendChild(top); c.appendChild(low);
-    tag = r.starts ? ['warn', 'Starts and stops'] : r.state === 'stopped' ? ['bad', 'Earns nothing since ' + hm(r.since_ms)] : r.state === 'gone' ? ['warn', 'Gone at ' + hm(r.since_ms)] : r.state === 'back' ? ['ok', 'Earns again'] : r.state === 'spare' ? ['warn', 'Not needed now'] : ['warn', 'Earns less'];
+    tag = r.starts ? ['warn', 'Starts and stops'] : r.state === 'stopped' ? ['bad', 'Earns nothing since ' + hm(r.since_ms)] : r.state === 'gone' ? ['warn', 'Gone at ' + hm(r.since_ms)] : r.state === 'back' ? ['ok', 'Earns again'] : r.state === 'spare' ? ['warn', 'Not needed now'] : r.state === 'worn' ? ['warn', 'Earns less than its fills cost'] : ['warn', 'Earns less'];
     c.appendChild(el('div', 'l3')).appendChild(el('span', 'tag ' + tag[0], tag[1]));
     if (r.why) { w.textContent = r.why; c.appendChild(w); }
     if (r.say) c.appendChild(el('p', 'say', r.say));
@@ -1200,7 +1201,7 @@
   function fixFacts(box, r) {
     var t = el('div', 'facts'), add = function (k, v) { t.appendChild(el('span', '', k)); t.appendChild(el('b', '', v)); }, d = S.fix || {};
     r.orders.forEach(function (o) { add('Your ' + o.side, exact(o.qty) + ' at ' + pc(o.price)); });
-    if (d.best_ms && r.state !== 'spare') add('At ' + hm(d.best_ms), fine(r.was, 4) + ' a day');
+    if (d.best_ms && r.state !== 'spare' && r.state !== 'worn') add('At ' + hm(d.best_ms), fine(r.was, 4) + ' a day');
     if (r.state === 'spare') add('Money behind it', money(r.money)); else add('Now', fine(r.now, 4) + ' a day');
     if (r.pool != null) add('Reward for one side', money(r.pool) + ' a day');
     if (r.have && r.have.bid != null) {
@@ -1238,6 +1239,8 @@
     }
     group('You can fix', sum >= 0.005 ? 'about ' + money(sum) + ' a day more' : '', can);
     group('You can cancel', money(spare.reduce(function (a, r) { return a + r.money; }, 0)) + ' in orders', spare);
+    var old = d.old || [];
+    group('Old orders to cancel', '', old);
     group('You cannot fix', '', not);
     group('Earns again', '', again);
     var rest = [];

@@ -456,6 +456,31 @@ class Tracking(unittest.TestCase):
         m.take_orders([], t + 20)                                       # it left: its first day is still graded
         self.assertEqual(m.calibration()["day"]["n"], 1)
 
+    def test_the_long_run_of_an_order_is_measured_after_two_days(self):
+        m, t = tracker(), spots.SEEN_MS / 1000.0 + 5000
+        m.take_orders([], t - 30)
+        m.take_orders([self.order("a")], t)
+        m.sample(t)
+        rec = m.orders["a"]
+        rec["pred"].update({"day": 1.0})
+
+        def go(n):
+            nonlocal t
+            for _ in range(n):
+                t += 60
+                m.take_orders([self.order("a")], t)
+                m.sample(t)
+        go(3)
+        self.assertNotIn("later", rec)
+        self.assertEqual(m.fade(), spots.long_run())
+        rec["life_s"], rec["first_day"][1] = 2 * 86400.0, 2.0
+        go(10)
+        self.assertAlmostEqual(rec["later"][1], 600.0)
+        self.assertAlmostEqual(rec["later"][0], rec["est_day"] / 144, places=6)
+        self.assertEqual(m.fade(), spots.long_run([(2.0 / 144, rec["later"][0])]))
+        rec["first_ms"] = spots.SEEN_MS - 1                               # it is in the numbers of that week already
+        self.assertEqual(m.fade(), spots.long_run())
+
     def test_an_order_from_before_the_first_day_was_kept(self):
         m = tracker()
         part = {"s": SLUG, "side": "bid", "price": .653, "qty": 10.0, "first_ms": 1, "pred": {"now": 1.0, "6h": .5}, "holds": False}
