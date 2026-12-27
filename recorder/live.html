@@ -233,7 +233,7 @@
     <div class="card" id="mevents"><div class="empty">No change since the server started.</div></div>
     <footer>
       The server reads your open orders about each 20 seconds. <span id="mrule"></span>
-      "Predicted" is made one time, when the server first sees the order: the average of what that order would have earned in the hour before it, and in the 6 hours before it.
+      "Predicted" is made one time, when the server first sees the order, for its first 24 hours: the lower of the book then and the average of the 6 hours before, less a part when the order holds much of its side. Later days are not predicted.
       "Measured" is the reward arithmetic on the order book as it was, added up at each change of the book while the order rests. A day is midnight to midnight Eastern Time.
       "Paid" is the exchange's own payout row for that market and day. The exchange posts it later, market by market, and cuts each one down to a whole cent.
       "Filled" comes from the trade record of the exchange. "Left the list" means that the order was cancelled outside this page, or that the exchange removed it.
@@ -713,6 +713,7 @@
     });
     $('stakes').replaceChildren(frag);
   }
+  function crowd(x, pool) { return pool > 0 ? x * (1 - 0.4 * Math.min(x / pool, 1)) : x; }      // CROWD in recorder/spots.py
   function below(x) { return x <= -0.005; }          // it reads as less than nothing, to the cent
   function minus(x) { return (below(x) ? '\u2212' : '') + money(Math.abs(x)); }
   function signed(x) { return (x >= 0 ? 'gain ' : 'lose ') + money(Math.abs(x)); }
@@ -774,9 +775,10 @@
     var t = el('div', 'facts'), d = el('details'), add = function (k, v) { t.appendChild(el('span', '', k)); t.appendChild(el('b', '', v)); };
     heldWords(r).forEach(function (x) { add(x.indexOf(': ') > 0 ? x.split(': ')[0] : 'Shares', x.indexOf(': ') > 0 ? x.split(': ')[1] : x); });
     if (r.ev != null) add('Expected value', minus(r.ev) + ' a day');
-    add('Reward now', money(r.est_day) + ' a day');
+    add('Reward expected, first 24 hours', money(r.pred) + ' a day');
+    add('Reward in the book now', money(r.est_day) + ' a day');
     if (r.avgd) {
-      add('Reward, average', money(r.pred) + ' a day');
+      add('Reward, average', money(r.avg) + ' a day');
       add('Reward, low and high', money(r.lo) + ' to ' + money(r.hi));
       add('Earned', Math.round(r.on * 100) + '% of the time');
     }
@@ -805,7 +807,8 @@
   }
   function mathFor(box, r) {
     var side = r.side === 'bid' ? 'bid' : 'ask', other = r.side === 'bid' ? 'ask' : 'bid';
-    para(box, '', [[sideWord(r) + ' side: ' + money(r.pred) + ' a day (estimate' + (r.avgd ? ', average of the last ' + Math.round(r.hmin) + ' min' : ', the book now') + ')']]);
+    para(box, '', [[sideWord(r) + ' side: ' + money(r.pred) + ' a day, expected for the first 24 hours']]);
+    para(box, '', ['It is the lower of the average (' + money(r.avg) + ') and the book now (' + money(r.est_day) + ')' + (Math.min(r.avg, r.est_day) - r.pred >= 0.005 ? ', less a part because you would hold ' + Math.round(100 * Math.min(r.avg, r.est_day) / r.side_pool) + '% of the side, and other people then join it' : '') + '.']);
     var past = [];
     [['1h', 'last hour'], ['6h', 'last 6 hours']].forEach(function (w) {
       if (r['avg_' + w[0]] != null) past.push('The ' + w[1] + ' (' + Math.round(r['min_' + w[0]]) + ' min of readings): average ' + money(r['avg_' + w[0]])
@@ -819,7 +822,7 @@
     para(box, '', ['Your part of the side: ', [(Math.round(r.share * 1000) / 10) + '%'], ' → ' + money(r.est_day) + ' a day now = ' + (Math.round(r.pct_day * 100) / 100) + '% a day on the money.']);
     para(box, '', ['Last ' + Math.round(Math.min(r.seen_min, 60)) + ' min: the midpoint moved ' + (Math.round(r.range_c * 10) / 10) + '¢, the best ' + side + ' price changed ' + r.moves + (r.moves === 1 ? ' time' : ' times') + ', ' + flowWords(r) + ', ' + r.trades + (r.trades === 1 ? ' trade' : ' trades') + ' in the market.']);
     var held = r.side === 'bid' ? 'you hold ' + shares(r.qty) + ' shares' : 'you are short ' + shares(r.qty) + ' shares';
-    if (r.ev != null) para(box, '', ['Expected value: ' + money(r.sure) + ' reward' + (r.avgd ? ' (the lower of the average and the book now)' : '') + ' less ' + (r.less_day >= 0.005 ? money(r.less_day) + ' that your own order on this side then loses, less ' : '') + (Math.round(r.fill_day * 1000) / 1000) + ' fills a day × ' + money(r.fill_cost) + ' = ', [minus(r.ev) + ' a day'],
+    if (r.ev != null) para(box, '', ['Expected value: ' + money(r.sure) + ' reward less ' + (r.less_day >= 0.005 ? money(r.less_day) + ' that your own order on this side then loses, less ' : '') + (Math.round(r.fill_day * 1000) / 1000) + ' fills a day × ' + money(r.fill_cost) + ' = ', [minus(r.ev) + ' a day'],
       '. The fills are counted on paper orders in the recorded trading of the markets like this one, and in this one. A fill is priced at what getting out brings some hours later, plus 0.5% a day of the money for 3 days.']);
     para(box, '', [['If the order fills'], ', ' + held + '. The largest loss is ' + money(r.cost) + ', if the result goes against you.']);
     if (r.exit_price != null) para(box, '', ['Way out 1, an exit order: rest the ' + (r.side === 'bid' ? 'ask' : 'bid') + ' at ' + pc(r.exit_price) + '. '
@@ -883,15 +886,17 @@
     all.forEach(function (r) {
       var w = S.win, has = w !== 'now' && r['avg_' + w] != null;
       r.avgd = has;
-      r.pred = has ? r['avg_' + w] : r.est_day;
+      r.avg = has ? r['avg_' + w] : r.est_day;
+      // what it is expected to earn in its first 24 hours (recorder/spots.py, expected): the lower of the average and the
+      // book now, and less for an order that would hold a large part of the side, because other people then join it
+      r.pred = w === '6h' ? r.expect : crowd(Math.min(r.avg, r.est_day), r.side_pool);
       r.lo = has ? r['lo_' + w] : r.est_day; r.hi = has ? r['hi_' + w] : r.est_day;
       r.on = has ? r['on_' + w] : (r.est_day > 0 ? 1 : 0);
       r.hmin = has ? r['min_' + w] : 0;
       hmax = Math.max(hmax, r.hmin);
       r.pct = r.cost ? r.pred / r.cost * 100 : 0;
       r.both_day = r.pred + (r.exit_est_day || 0);
-      // the lower of the average and the book now: in the recorded hours it was the nearest to what the next ones paid
-      r.sure = Math.min(r.pred, r.est_day);
+      r.sure = r.pred;
       r.ev = r.risk_day == null ? null : r.sure - (r.less_day || 0) - r.risk_day;
     });
     var fits = all.filter(function (r) {
@@ -914,7 +919,7 @@
     $('rlead').textContent = [money(d.stake).replace('.00', '') + ' order', S.kind === 'wall' ? 'side needs shares' : '', S.stable ? 'stable' : '', S.lowOut ? 'low cost to get out' : '',
       S.win === 'now' || !hmax ? 'the book now' : hmax >= full ? (S.win === '1h' ? '1-hour average' : '6-hour average')
         : 'average of ' + (hmax >= 90 ? (Math.round(hmax / 6) / 10) + ' hours' : Math.round(hmax) + ' min')].filter(Boolean).join(' · ');
-    $('rfoot').textContent = (d.value ? 'EV is the expected value: the reward (the lower of the average and now), less what fills cost. That cost comes from ' + Math.round(d.value.hours) + ' hours of recorded trading. ' : '') + 'These are estimates.'
+    $('rfoot').textContent = (d.value ? 'EV is the expected value: the reward expected for the first 24 hours, less what fills cost. That cost comes from ' + Math.round(d.value.hours) + ' hours of recorded trading. ' : '') + 'These are estimates.'
       + (t.error ? ' The last read of the reward terms failed.' : '') + (d.own_read === false ? ' What you own is not read yet.' : '');
     var frag = document.createDocumentFragment();
     (S.rAll ? list : list.slice(0, 25)).forEach(function (r) { frag.appendChild(spotRow(r)); });
@@ -975,10 +980,8 @@
       // an order far behind the best price is not there to earn: it brings its side to the Target Size
       if (!r.holds) c.appendChild(el('div', 'l3', 'Measured: ' + fine(r.earned, 6) + ' in ' + dur(r.life_s)
         + (r.avg_day == null ? '' : ' = ' + fine(r.avg_day, 4) + ' a day on average') + ' · earned in ' + (r.life_s ? Math.round(100 * r.paid_s / r.life_s) : 0) + '% of the time'));
-      var pr = r.pred || {}, pb = [];
-      if (pr['1h'] != null) pb.push(fine(pr['1h'], 4) + ' from the hour before');
-      if (pr['6h'] != null) pb.push(fine(pr['6h'], 4) + ' from the ' + (pr['6h_min'] >= 330 ? '6 hours' : Math.round(pr['6h_min']) + ' min') + ' before');
-      if (!r.holds) c.appendChild(el('div', 'l3', 'Predicted a day: ' + (pb.length ? pb.join(' · ') : 'none')
+      var pr = r.pred || {};
+      if (!r.holds) c.appendChild(el('div', 'l3', 'Predicted for the first 24 hours: ' + (pr.day != null ? fine(pr.day, 4) + ' a day' : 'none')
         + (r.found ? ' (the order was there before the server started, so there is no "before")' : '')));
       if (r.exit_price != null) {
         c.appendChild(el('div', 'l3', 'If filled: exit order at ' + pc(r.exit_price) + (r.exit_pays ? ' earns ' + fine(r.exit_est_day, 4) + ' a day' : ' earns nothing now')
@@ -994,7 +997,7 @@
 
     frag = document.createDocumentFragment();
     var cal = d.calibration || {}, any = false;
-    [['1h', 'The hour before'], ['6h', 'The 6 hours before']].forEach(function (k) {
+    [['day', 'First 24 hours of each order']].forEach(function (k) {
       var c = cal[k[0]];
       if (!c || !c.n) return;
       any = true;
@@ -1004,6 +1007,7 @@
       top.appendChild(el('span', 'what', 'predicted ' + fine(c.pred, 4) + ' · measured ' + fine(c.meas, 4) + ' · ' + c.n + (c.n === 1 ? ' order' : ' orders')));
       top.appendChild(el('span', 'pct', 'measured ÷ predicted'));
       row.appendChild(top);
+      if (c.miss != null) row.appendChild(el('div', 'l3', 'One order misses its prediction by ' + Math.round(c.miss * 100) + '% on average, up or down.'));
       frag.appendChild(row);
     });
     if (!any) frag.appendChild(el('div', 'empty', 'No order has rested for 10 minutes yet.'));

@@ -72,7 +72,7 @@ from .live import Live, Server, port_from
 from .mine import EARNINGS_EVERY_S, MINE_EVERY_S, Account, Mine, leaving, reward_day
 from .sink import Chunk, GitHubStore, LocalStore, Spool, iso
 from .small import SmallChunk
-from .spots import GRID, PAST_EVERY_S, WINDOWS, Past, levels_of, new_order, pair_of, rows as spot_rows
+from .spots import GRID, PAST_EVERY_S, WINDOWS, Past, expected, levels_of, new_order, pair_of, rows as spot_rows
 from . import bundles, drops, handover, negrisk, pools, private, refill, shares, summary, value
 from .terms import HOST as TERMS_HOST, Terms
 
@@ -795,6 +795,7 @@ class Runner:
         best = next(iter(levels_of(book[side], side == "bid")), (price, 0.0))[0]
         return {"program": True, "now": one["est_day"], "why": one["why"], "holds": one["far"], "target": term["target"],
                 "rare": value.place(tick, abs(best - price)) <= drops.RARE,
+                "expect": expected(one["est_day"], past["avg"] if past else None, term.get("side_pool") or 0.0),
                 "avg": past["avg"] if past else None, "min": past["min"] if past else 0.0}
 
     def give_handover(self) -> dict:

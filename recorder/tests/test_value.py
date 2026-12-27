@@ -141,7 +141,7 @@ class Rows(unittest.TestCase):
         page = {x["side"]: x for x in r.spots_view(100.0, 60.0)["rows"]}
         self.assertEqual({x["side"] for x in got["rows"]}, {"bid", "ask"})
         for x in got["rows"]:
-            self.assertAlmostEqual(x["rate"], page[x["side"]]["est_day"] - page[x["side"]]["risk_day"], places=4)
+            self.assertAlmostEqual(x["rate"], page[x["side"]]["expect"] - page[x["side"]]["risk_day"], places=4)
         self.assertEqual((got["model"]["hours"], got["model"]["filled"], got["model"]["from"]), (21.0, 16.9, "the code"))
 
     def test_a_new_order_takes_from_his_own_on_the_same_side(self):
@@ -170,14 +170,14 @@ class Rows(unittest.TestCase):
     def test_the_widget_has_the_same_order(self):
         def row(name, reward, risk):
             return {"s": name, "name": name, "group": "States", "side": "bid", "kind": "pays", "stable": True, "price": 0.5,
-                    "qty": 200.0, "cost": 100.0, "est_day": 9.0, "flat": 0.0, "avg_6h": reward, "lo_6h": reward - 0.2,
+                    "qty": 200.0, "cost": 100.0, "est_day": 9.0, "flat": 0.0, "avg_6h": reward, "expect": reward, "lo_6h": reward - 0.2,
                     "hi_6h": reward + 0.3, "on_6h": 1.0, "min_6h": 360.0, "fill_day": 0.1, "fill_cost": 1.0, "risk_day": risk}
         got = summary.spots_not_in([row("busy", 2.0, 2.5), row("fair", 1.0, 0.1), row("rich", 1.5, 0.9)], set())
         self.assertEqual([x["name"] for x in got], ["fair", "rich"])       # the busy one is worth less than nothing
         # many shares have come to a side that paid 1.0 on average: what it pays now counts
-        full = {**row("full", 1.0, 0.1), "est_day": 0.3}
+        full = {**row("full", 1.0, 0.1), "est_day": 0.3, "expect": 0.3}
         got2 = summary.spots_not_in([full, row("fair", 0.8, 0.1)], set())
-        self.assertEqual([(x["name"], x["rate"], x["reward"], x["lo"]) for x in got2], [("fair", 0.7, 0.8, 0.5), ("full", 0.2, 1.0, 0.2)])
+        self.assertEqual([(x["name"], x["rate"], x["reward"], x["lo"]) for x in got2], [("fair", 0.7, 0.8, 0.5), ("full", 0.2, 0.3, 0.2)])
         self.assertEqual({k: got[1][k] for k in ("rate", "reward", "risk", "lo", "hi")},
                          {"rate": 0.6, "reward": 1.5, "risk": 0.9, "lo": 0.4, "hi": 0.9})
 

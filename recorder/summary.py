@@ -39,10 +39,9 @@ OUT_FRAC = 0.02           # getting out at once costs 2% of the order or less
 
 def spots_not_in(rows: list[dict], mine_markets: set[str]) -> list[dict]:
     """The best sides he has no order in: paying now, stable, cheap to
-    get out of, ranked by the expected value: the lower of the
-    time-weighted rate (six hours, else what history there is) and the
-    book now, less the cost of fills. `rate`, `lo` and `hi` are after
-    that cost; `reward` is the time-weighted rate alone."""
+    get out of, ranked by the expected value: what it is
+    expected to earn (spots.expected), less the cost of fills. `rate`,
+    `lo` and `hi` are after that cost; `reward` is before it."""
     out = []
     for r in rows:
         if r["kind"] != "pays" or not r["stable"] or r["s"] in mine_markets:
@@ -51,13 +50,13 @@ def spots_not_in(rows: list[dict], mine_markets: set[str]) -> list[dict]:
             continue
         has = r.get("avg_6h") is not None
         rate = r["avg_6h"] if has else r["est_day"]
-        risk, sure = r.get("risk_day") or 0.0, min(rate, r["est_day"])
+        risk, sure = r.get("risk_day") or 0.0, r["expect"]
         if sure - risk <= 0:
             continue
         less = lambda x: round(max(x - risk, 0.0), 4)  # noqa: E731
         out.append({"name": r["name"], "group": r["group"], "side": r["side"],
                     "price": r["price"], "qty": r["qty"], "cost": r["cost"],
-                    "rate": less(sure), "reward": round(rate, 4), "risk": round(risk, 4), "now": r["est_day"],
+                    "rate": less(sure), "reward": round(sure, 4), "risk": round(risk, 4), "now": r["est_day"],
                     "lo": less(min(r["lo_6h"], sure) if has else sure),
                     "hi": less(r["hi_6h"] if has else r["est_day"]),
                     "on": r["on_6h"] if has else 1.0,

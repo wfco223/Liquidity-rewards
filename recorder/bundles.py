@@ -50,11 +50,11 @@ def options_of(row: dict, size: float, estimate, fill_cost) -> list[dict]:
 
     `estimate` (slug, side, price, qty) -> dollars a day in the book now;
     `fill_cost` (side, price, qty, tick) -> dollars when all of it fills.
-    The reward is the lower of now and the six hours; behind the best
-    price, the same part of it as in the book now."""
+    The reward is what recorder/spots.py expects at the best price; behind
+    it, the same part of it as in the book now."""
     if row["side"] != "ask" or row["kind"] != "pays" or row.get("risk_day") is None:
         return []
-    sure = row["est_day"] if row.get("avg_6h") is None else min(row["est_day"], row["avg_6h"])
+    sure = row["expect"]
     out, tick = [], row["tick"]
     for i in range(STEPS + 1):
         price = round(row["price"] + i * tick, 4)

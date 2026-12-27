@@ -10,7 +10,7 @@ from recorder.tests.test_live import get
 
 def spot(s, name, rate_now, **more):
     return {"s": s, "name": name, "group": "States", "side": "bid", "kind": "pays", "stable": True,
-            "price": 0.5, "qty": 200.0, "cost": 100.0, "est_day": rate_now, "flat": 0.0,
+            "price": 0.5, "qty": 200.0, "cost": 100.0, "est_day": rate_now, "expect": rate_now, "flat": 0.0,
             "exit_est_day": 0.1, **more}
 
 
@@ -41,15 +41,15 @@ class Building(unittest.TestCase):
                 spot("m-d", "Costly to leave", 5.0, flat=-30.0),
                 spot("m-e", "No way out known", 5.0, flat=None),
                 spot("m-f", "Short side", 5.0, kind="wall"),
-                spot("m-g", "Paid nothing on average", 0.5, avg_6h=0.0, lo_6h=0.0, hi_6h=0.0, on_6h=0.0, min_6h=360.0)]
+                spot("m-g", "Paid nothing on average", 0.5, expect=0.0, avg_6h=0.0, lo_6h=0.0, hi_6h=0.0, on_6h=0.0, min_6h=360.0)]
 
     def test_the_markets_he_is_not_in_the_best_first(self):
         got = summary.build(STATUS, self.rows(), MINE, {"m-oh", "m-tx"}, 1000, True)
         self.assertEqual([r["name"] for r in got["spots"]["rows"]], ["No history yet", "Stable thin"])
         first = got["spots"]["rows"][1]
-        # the lower of the average (1.4) and the book now (1.0)
+        # the lower of the average (1.4) and the book now (1.0): what is expected
         self.assertEqual((first["rate"], first["reward"], first["now"], first["lo"], first["hi"], first["hist_min"]),
-                         (1.0, 1.4, 1.0, 1.0, 1.7, 360.0))
+                         (1.0, 1.0, 1.0, 1.0, 1.7, 360.0))
         self.assertEqual(got["spots"]["rows"][0]["rate"], 1.2)               # the book now, with no history
         self.assertEqual(got["recorder"], {"live": True, "heard": 162, "listed": 162, "last_frame_age_s": 0.4,
                                            "store": "off", "saved_ms": 0})

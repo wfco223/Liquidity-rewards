@@ -61,7 +61,7 @@ import time
 from . import negrisk
 from .notices import EARNED_S, GONE_S, STOPPED_S, WHY, Notices
 from .shares import basis
-from .spots import WINDOWS, if_filled, own_estimates, pair_of
+from .spots import WINDOWS, expected, if_filled, own_estimates, pair_of
 from .words import count
 
 TRADE_API = "https://api.polymarket.us"
@@ -90,11 +90,12 @@ FILLS_KEEP, SEEN_KEEP = 300, 3000
 TAPE_KEEP, TAPE_S = 400, 2 * 86400.0      # his trades in one market; and those of a market he has no shares in
 QTY_EPS = 0.005
 # what an order keeps when it leaves the list, and has again when it is back
-GOES_ON = ("first_ms", "earned", "life_s", "paid_s", "pred", "est_at_place", "found", "cancel_ms", "holds")
+GOES_ON = ("first_ms", "earned", "life_s", "paid_s", "pred", "est_at_place", "found", "cancel_ms", "holds", "first_day")
 GAP_MAX_S = 300.0
 EVENTS_KEEP = 300
 DONE_KEEP = 300
 CALIB_MIN_S = 600.0
+DAY_S = 86400.0
 DAYS_KEEP = 21
 QUARTER_S = 900
 QUARTERS_KEEP_S = 2 * 86400.0
@@ -696,6 +697,7 @@ class Mine:
         for rec in self.by_market.get(slug, ()):
             if leaving(rec, now):
                 continue
+            self._first_day(rec, dt)
             rec["life_s"] = rec.get("life_s", 0.0) + dt
             if rec["est_day"] > 0:
                 usd = rec["est_day"] * dt / 86400.0
@@ -710,6 +712,24 @@ class Mine:
                     str(int(now // QUARTER_S * QUARTER_S)), [0.0, 0.0])
                 part[0] += usd
                 part[1] = rec.get("pool") or 0.0
+
+    @staticmethod
+    def _first_day(rec: dict, dt: float) -> None:
+        """The first 24 hours that an order rests, which are what is
+        predicted: [dollars predicted, dollars measured, shares at the
+        start]. An order that a fill made smaller is predicted smaller."""
+        day, life = (rec.get("pred") or {}).get("day"), rec.get("life_s") or 0.0
+        if day is None or life >= DAY_S:
+            return
+        got = rec.get("first_day")
+        if got is None:
+            if life > 0:                        # it rested before this was kept
+                got = rec["first_day"] = [day * life / DAY_S, rec.get("earned") or 0.0, rec["qty"]]
+            else:
+                got = rec["first_day"] = [0.0, 0.0, rec["qty"]]
+        dt = min(dt, DAY_S - life)
+        got[0] += day * min(rec["qty"] / got[2], 1.0) * dt / DAY_S
+        got[1] += rec["est_day"] * dt / DAY_S
 
     def _quarter(self, now: float) -> list[float]:
         return self.quarters.setdefault(str(int(now // QUARTER_S * QUARTER_S)), [0.0, 0.0, 0.0])
@@ -769,6 +789,15 @@ class Mine:
             if v is not None:
                 rec["pred"][name] = round(v["avg"], 4)
                 rec["pred"][name + "_min"] = v["min"]
+        self._day_of(rec)
+
+    def _day_of(self, rec: dict) -> None:
+        """The number that is predicted for the first 24 hours
+        (spots.expected). An order from before it was kept gets it from
+        the parts that were written when it was placed."""
+        p, pool = rec.get("pred") or {}, rec.get("pool") or (self.terms.by_slug.get(rec["s"]) or {}).get("side_pool") or 0.0
+        if "day" not in p and p.get("6h") is not None and p.get("now") is not None and pool > 0:
+            p["day"] = round(expected(p["now"], p["6h"], pool), 4)
 
     def on_book(self, slug: str, now: float) -> None:
         """A book we have an order in changed: add up to now at the old
@@ -817,6 +846,17 @@ class Mine:
             meas = sum(r.get("earned") or 0.0 for r in rows)
             out[name] = {"n": len(rows), "pred": round(pred, 4), "meas": round(meas, 4),
                          "ratio": round(meas / pred, 3) if pred > 0 else None}
+        # the number that the page shows, over the first 24 hours of each order, and by how much one order misses it
+        got = []
+        for r in pool:
+            self._day_of(r)
+            if r.get("first_day"):
+                got.append(r["first_day"][:2])
+            elif "day" in r["pred"] and r["life_s"] <= DAY_S:
+                got.append([r["pred"]["day"] * r["life_s"] / DAY_S, r.get("earned") or 0.0])
+        pred, meas = sum(x[0] for x in got), sum(x[1] for x in got)
+        out["day"] = {"n": len(got), "pred": round(pred, 4), "meas": round(meas, 4), "ratio": round(meas / pred, 3) if pred > 0 else None,
+                      "miss": round(sum(abs(x[0] - x[1]) for x in got) / meas, 3) if meas > 0 else None}
         return out
 
     # -- the exchange's payouts ----------------------------------------------

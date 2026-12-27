@@ -44,6 +44,7 @@ GRID = (50.0, 100.0, 250.0, 500.0, 1000.0)    # the page's order sizes
 PAST_EVERY_S = 60.0           # one reading a minute
 PAST_KEEP = 360               # six hours of them
 WINDOWS = (("1h", 3600.0), ("6h", 6 * 3600.0))
+CROWD = 0.4                   # an order that would hold the whole side is counted at this much less (expected)
 UNKNOWN = -1.0                # in a kept book reading, in place of the midpoint: not recorded from here
 
 
@@ -317,6 +318,28 @@ def to_target(levels, target: float) -> tuple:
         if cum >= target - EPS:
             break
     return tuple(out)
+
+
+def expected(now: float, before: float | None, side_pool: float) -> float:
+    """What an order will earn a day over its first 24 hours: the number
+    that is predicted.
+
+    Owner, 2026-12-26, with the hours before at 70% and 68%: "This is
+    clearly not well correlated. See what you can do to fix it." Tested on
+    the first 24 hours of 167 of his orders, and on 14,800
+    paper orders in the states:
+
+      the lower of the book now and the six hours before. The hours before
+      say nothing of a book that has just changed: an order at a price that
+      is now behind others was promised what the best price had earned;
+      less CROWD of it for a whole side. An order that would hold most of
+      a side does not stay alone: those of his above 60% of a side earned
+      half of what the book said, those under 30% all of it.
+
+    Measured over predicted went from 75% to 109%, the correlation from
+    0.55 to 0.78, and the miss of one order from 68% to 40%."""
+    x = now if before is None else min(now, before)
+    return max(x * (1.0 - CROWD * min(x / side_pool, 1.0)), 0.0) if side_pool > 0 else max(x, 0.0)
 
 
 def est_in(snap, side: str, price: float, qty: float, tick: float, term: dict) -> float:
@@ -694,7 +717,7 @@ def rows(live, terms, stake_usd: float, window_min: float, now_ms: int,
                                      f"min_{win}": v["min"]})
             risk = {} if value is None else value.of(slug, side, r["price"], r["qty"], tick, *recent)
             out.append({
-                **seen, **risk,
+                **seen, **risk, "expect": round(expected(r["est_day"], seen.get("avg_6h"), term.get("side_pool", 0.0)), 4),
                 "exit_price": f["rest_price"], "exit_est_day": round(f["rest_est_day"], 4),
                 "exit_gain": None if f["rest_gain"] is None else round(f["rest_gain"], 2),
                 "exit_pays": f["rest_kind"] == "pays",

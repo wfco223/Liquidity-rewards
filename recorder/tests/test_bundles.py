@@ -18,7 +18,7 @@ def leg(i, price, money, reward=.3, fills=.05, lost=.5):
 
 def row(i, price=.2, est=.3, qty=62.5, **kw):
     return {"s": f"{EV}-n{i}", "name": f"N{i}", "group": "Democratic nominee", "side": "ask", "kind": "pays", "tick": .01, "price": price,
-            "qty": qty, "est_day": est, "avg_6h": est, "risk_day": .01, "fill_day": .05, "fill_cost": 1.5, **kw}
+            "qty": qty, "est_day": est, "expect": est, "risk_day": .01, "fill_day": .05, "fill_cost": 1.5, **kw}
 
 
 def cost(side, price, qty, tick):

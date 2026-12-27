@@ -425,6 +425,47 @@ class Tracking(unittest.TestCase):
         self.assertEqual(m.calibration()["now"]["n"], 1)
         self.assertEqual(len(m.done), 1)
 
+    def test_the_first_24_hours_are_what_is_graded(self):
+        """Owner, 2026-12-26: "This is clearly not well correlated"."""
+        m = tracker()
+        m.take_orders([], self.T0 - 30)
+        m.take_orders([self.order("a")], self.T0)
+        m.sample(self.T0)
+        rec = m.orders["a"]
+        rate, pool = rec["est_day"], m.terms.by_slug[SLUG]["side_pool"]
+        rec["pred"].update({"6h": rate * 3})
+        m._day_of(rec)
+        want = rate * (1 - spots.CROWD * rate / pool)                   # the book now is the lower one
+        self.assertAlmostEqual(rec["pred"]["day"], want, places=3)
+        t = self.T0
+        for _ in range(60):
+            t += 60
+            m.take_orders([self.order("a")], t)
+            m.sample(t)
+        c = m.calibration()["day"]
+        self.assertEqual(c["n"], 1)
+        self.assertAlmostEqual(c["ratio"], rate / want, places=2)
+        self.assertAlmostEqual(c["miss"], 1 - want / rate, places=2)
+        held = list(rec["first_day"])
+        rec["life_s"] = 86400.0                                         # its second day: no more is added
+        for _ in range(5):
+            t += 60
+            m.take_orders([self.order("a")], t)
+            m.sample(t)
+        self.assertEqual(rec["first_day"], held)
+        m.take_orders([], t + 20)                                       # it left: its first day is still graded
+        self.assertEqual(m.calibration()["day"]["n"], 1)
+
+    def test_an_order_from_before_the_first_day_was_kept(self):
+        m = tracker()
+        part = {"s": SLUG, "side": "bid", "price": .653, "qty": 10.0, "first_ms": 1, "pred": {"now": 1.0, "6h": .5}, "holds": False}
+        m.done.append({**part, "id": "x", "life_s": 43200.0, "earned": .2})
+        m.done.append({**part, "id": "y", "life_s": 200000.0, "earned": .2, "pred": dict(part["pred"])})      # its first day is not known
+        c = m.calibration()["day"]
+        day = spots.expected(1.0, .5, m.terms.by_slug[SLUG]["side_pool"])
+        self.assertEqual(c["n"], 1)
+        self.assertAlmostEqual(c["pred"], day / 2, places=3)
+
     def test_the_view_has_what_the_page_shows(self):
         m = tracker()
         m.take_orders([self.order("a")], self.T0)
@@ -436,7 +477,7 @@ class Tracking(unittest.TestCase):
         self.assertAlmostEqual(v["est_day"], o["est_day"])
         for k in ("pred", "life_s", "avg_day", "found"):
             self.assertIn(k, o)
-        self.assertEqual(sorted(v["calibration"]), ["1h", "6h", "now"])
+        self.assertEqual(sorted(v["calibration"]), ["1h", "6h", "day", "now"])
         json.dumps(v)
 
 

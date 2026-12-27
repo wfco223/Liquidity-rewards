@@ -340,5 +340,18 @@ class Answer(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(word in text, f"{name} mentions {word}")
 
 
+class Expected(unittest.TestCase):
+    def test_the_lower_of_the_two_and_less_for_a_large_part_of_the_side(self):
+        self.assertAlmostEqual(spots.expected(.02, 1.0, 1.25), .02 * (1 - spots.CROWD * .016))
+        self.assertAlmostEqual(spots.expected(1.0, .02, 1.25), spots.expected(.02, 1.0, 1.25))
+        self.assertAlmostEqual(spots.expected(1.25, 1.25, 1.25), 1.25 * (1 - spots.CROWD))
+        self.assertAlmostEqual(spots.expected(.5, None, 1.25), .5 * (1 - spots.CROWD * .4))      # no history yet
+        self.assertEqual((spots.expected(0.0, 1.0, 1.25), spots.expected(.3, .2, 0.0)), (0.0, .2))
+
+    def test_more_now_is_never_expected_to_earn_less(self):
+        got = [spots.expected(x / 50, 9.0, 1.25) for x in range(63)]
+        self.assertEqual(got, sorted(got))
+
+
 if __name__ == "__main__":
     unittest.main()
