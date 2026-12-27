@@ -37,8 +37,11 @@ ewc-usp-2028-11-07-wesmoo
 ewc-usp-party-2028-11-07-dem
 ewc-usp-party-2028-11-07-rep
 
-# 2028 Democratic nominee — the 17 confirmed open on 2026-12-20 (the
-# exchange lists more; add them here as they are found)
+# 2028 Democratic nominee — the 17 confirmed open on 2026-12-20, and the
+# other three with a reward pool on 2026-12-27
+enwc-uspres-nom-dem-2028-abdels
+enwc-uspres-nom-dem-2028-rapwar
+enwc-uspres-nom-dem-2028-robsan
 enwc-uspres-nom-dem-2028-aleocc
 enwc-uspres-nom-dem-2028-andbes
 enwc-uspres-nom-dem-2028-dwajoh
@@ -57,7 +60,10 @@ enwc-uspres-nom-dem-2028-rokha
 enwc-uspres-nom-dem-2028-stasmi
 enwc-uspres-nom-dem-2028-wesmoo
 
-# 2028 Republican nominee — the 14 confirmed open on 2026-12-20
+# 2028 Republican nominee — the 14 confirmed open on 2026-12-20, and the
+# other two with a reward pool on 2026-12-27
+enwc-uspres-nom-rep-2028-brikem
+enwc-uspres-nom-rep-2028-johmce
 enwc-uspres-nom-rep-2028-dontru
 enwc-uspres-nom-rep-2028-dontrujr
 enwc-uspres-nom-rep-2028-elomus

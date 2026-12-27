@@ -68,7 +68,7 @@ import sys
 import time
 
 from .core import Recorder
-from .live import Live, Server, port_from
+from .live import Live, Server, label, port_from
 from .mine import EARNINGS_EVERY_S, MINE_EVERY_S, Account, Mine, leaving, reward_day
 from .sink import Chunk, GitHubStore, LocalStore, Spool, iso
 from .small import SmallChunk
@@ -88,6 +88,7 @@ RAW_HOST = "https://raw.githubusercontent.com"
 PER_SUB = 100
 SUBS_PER_CONN = 10
 MAX_CONNS = 2
+HIS_EVERY_S = 15.0            # his new orders and shares are looked at this often for a market that is not watched
 MARKETS_REFRESH_S = 600.0
 RECONNECT_MIN_S, RECONNECT_MAX_S = 5.0, 60.0
 TERMS_EVERY_S = 1800.0
@@ -258,6 +259,7 @@ class Runner:
         self.look_again = False       # an order tap wants the open list read at once
         self._spots_cache: dict = {}
         self._bundles_cache: dict[float, tuple] = {}
+        self.his: dict[str, None] = {}              # markets that are watched because he is in them
         self._avg_cache: dict[tuple, tuple] = {}
         self._drops_cache = None
         self._widget_cache = None
@@ -312,17 +314,34 @@ class Runner:
         if self.counts is not None:
             self.counts.forget(set(markets))
 
+    def _his_markets(self) -> list[str]:
+        """The markets with an order of his, or a share or more, that the
+        list does not name. Owner, 2026-12-27, with his short on Abdul
+        El-Sayed in front of him: "The recorder does not watch this
+        market". Only markets with a reward program and of a kind that the
+        page knows; one that was added stays until a restart, so that a
+        fill does not open the connection again."""
+        m = self.mine
+        if m is not None:
+            for s in [*(o["s"] for o in m.orders.values()), *(s for s, n in m.net.items() if abs(n) >= 1.0)]:
+                if s in self.terms.by_slug and label(s)[0] != "Other":
+                    self.his.setdefault(s)
+        return list(self.his)
+
     async def markets_loop(self) -> None:
+        listed, where, read_at = [], "", None
         while not self.stop.is_set():
-            got, where = await asyncio.to_thread(self._read_markets)
-            got = [s for s in got if s not in self.bad]
+            if read_at is None or time.monotonic() - read_at >= MARKETS_REFRESH_S:
+                listed, where = await asyncio.to_thread(self._read_markets)
+                read_at = time.monotonic()
+            got = [s for s in dict.fromkeys([*listed, *(self._his_markets() if listed else [])]) if s not in self.bad]
             if got and got != self.markets:
                 was = len(self.markets)
                 self.markets, self.markets_from = got, where
                 self._forget_all_but(got)
                 self.generation += 1
                 say(f"market list from {where}: {len(got)} markets (was {was})")
-            await self._sleep(MARKETS_REFRESH_S)
+            await self._sleep(min(MARKETS_REFRESH_S, HIS_EVERY_S))
 
     # -- the socket ----------------------------------------------------------
 

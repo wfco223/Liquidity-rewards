@@ -510,7 +510,7 @@ class MarketList(unittest.TestCase):
             (one, two, three), seen = self.answers(r, (200, "a-b-c\nd-e-f\n"), (404, "Not Found"), (200, "\n"))
         self.assertEqual(one, (["a-b-c", "d-e-f"], "main"))
         self.assertEqual((two[1], three[1]), ("image", "image"))      # nothing taken from main yet: the shipped list
-        self.assertEqual(len(two[0]), 162)
+        self.assertEqual(len(two[0]), 167)
         self.assertEqual({u for u, _k in seen}, {"https://raw.githubusercontent.com/wfco223/Liquidity-rewards/main/recorder/markets.txt"})
         self.assertTrue(all(not k for _u, k in seen))                 # no header, so no key
 
@@ -525,6 +525,35 @@ class MarketList(unittest.TestCase):
         r = main.Runner({"RECORDER_DIR": tempfile.mkdtemp()})
         with mock.patch("requests.get", side_effect=AssertionError("asked")):
             self.assertEqual(r._read_markets()[1], "image")
+
+    def test_a_market_that_he_is_in_is_watched_too(self):
+        """Owner, 2026-12-27: his short on Abdul El-Sayed was in a market that the list did not have."""
+        import asyncio
+        from types import SimpleNamespace as NS
+        new, order = "enwc-uspres-nom-dem-2028-abdels", "pvwc-usp-me-2028-11-07-dem"
+        r = main.Runner({"RECORDER_DIR": tempfile.mkdtemp()})
+        r.terms = NS(by_slug={new: {}, order: {}, "tec-nfl-x": {}, "enwc-uspres-nom-dem-2028-dust": {}})
+        r.mine = NS(orders={}, net={})
+        reads, seen = [], []
+        r._read_markets = lambda: (reads.append(1), (["a-b-c"], "main"))[1]
+
+        async def sleep(s):
+            self.assertLessEqual(s, main.HIS_EVERY_S)
+            seen.append((list(r.markets), r.generation))
+            if len(seen) == 1:
+                r.mine.net = {new: -25.0, "tec-nfl-x": 40.0, "enwc-uspres-nom-dem-2028-dust": .4, "enwc-uspres-nom-dem-2028-nopool": 9.0}
+                r.mine.orders = {"1": {"s": order}}
+            elif len(seen) == 3:
+                r.mine.net, r.mine.orders = {}, {}
+            elif len(seen) == 5:
+                r.stop.set()
+        r._sleep = sleep
+        with quiet():
+            asyncio.run(r.markets_loop())
+        self.assertEqual(seen[0][0], ["a-b-c"])
+        self.assertEqual(seen[1][0], ["a-b-c", order, new])
+        self.assertEqual([x[1] for x in seen[1:]], [seen[1][1]] * 4)      # it stays, and the connection opens again one time only
+        self.assertEqual(len(reads), 1)                                    # the list itself is still read every ten minutes
 
 
 class EndToEnd(unittest.IsolatedAsyncioTestCase):
