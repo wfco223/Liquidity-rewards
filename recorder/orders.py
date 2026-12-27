@@ -435,12 +435,14 @@ class Orders:
         if e.get("holds"):                            # an order that only fills a side up (recorder/drops.py)
             return (f"It is far behind the best price, so it {'almost never' if e['rare'] else 'seldom'} fills, and it earns almost "
                     f"nothing itself. Its shares count for the {count(e['target'])} that the {side} side must have."), ""
+        first = e.get("expect", e["now"])
         if e.get("avg") is not None:
             m = e["min"]
             span = "6 hours" if m >= 330 else f"{m / 60:.1f} hours" if m >= 90 else f"{m:.0f} min"
-            line = f"Reward estimate: ${e['avg']:,.4f} a day, the average of the last {span}."
+            line = (f"Reward estimate: ${first:,.4f} a day for the first 24 hours. The book now: ${e['now']:,.4f}. "
+                    f"The average of the last {span}: ${e['avg']:,.4f}.")
         else:
-            line = f"Reward estimate: ${e['now']:,.4f} a day on the book now."
+            line = f"Reward estimate: ${first:,.4f} a day for the first 24 hours. The book now: ${e['now']:,.4f}."
         return line, "" if e["now"] > 0 or not e.get("why") else f"It earns nothing now: {e['why']}."
 
     # -- his taps ------------------------------------------------------------------

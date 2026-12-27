@@ -3,6 +3,8 @@ history behind "stable", and the answer the page is sent."""
 
 import json
 import random
+import shutil
+import subprocess
 import unittest
 
 from recorder import core, live, spots, terms
@@ -338,6 +340,48 @@ class Answer(unittest.IsolatedAsyncioTestCase):
                          "/v1/account", "/v1/portfolio", "requests.post", "requests.delete",
                          "requests.put"):
                 self.assertFalse(word in text, f"{name} mentions {word}")
+
+
+class Expected(unittest.TestCase):
+    def test_the_lower_of_the_two_and_less_for_a_large_part_of_the_side(self):
+        self.assertAlmostEqual(spots.expected(.02, 1.0, 1.25), .02 * (1 - spots.CROWD * .016))
+        self.assertAlmostEqual(spots.expected(1.0, .02, 1.25), spots.expected(.02, 1.0, 1.25))
+        self.assertAlmostEqual(spots.expected(1.25, 1.25, 1.25), 1.25 * (1 - spots.CROWD))
+        self.assertAlmostEqual(spots.expected(.5, None, 1.25), .5 * (1 - spots.CROWD * .4))      # no history yet
+        self.assertEqual((spots.expected(0.0, 1.0, 1.25), spots.expected(.3, .2, 0.0)), (0.0, .2))
+
+    def test_his_own_orders_correct_it(self):
+        self.assertEqual(spots.learn([]), (1.0, 1.0, 1.0))
+        got = spots.learn([(.05, 6.0, 12.0), (.2, 6.0, 6.0), (.6, 6.0, 0.0), (.9, 6.0, 0.0)])
+        self.assertAlmostEqual(got[0], 1.5)
+        self.assertEqual(got[1], 1.0)
+        self.assertEqual(got[2], spots.LEARN_LOW)                       # never more than half off, or half on top
+        self.assertAlmostEqual(spots.learn([(.6, .3, .1)])[2], 6.1 / 6.3, places=4)     # one small order changes little
+        plain = spots.expected(.125, None, 1.25)                        # a tenth of the side: between small and middle
+        self.assertAlmostEqual(spots.expected(.125, None, 1.25, (1.4, 1.0, .8)), plain * 1.3)
+        self.assertAlmostEqual(spots.expected(1.25, None, 1.25, (1.4, 1.0, .8)), 1.25 * .6 * .8)
+
+    def test_the_long_run_comes_from_the_recorded_week_and_then_from_his_newer_orders(self):
+        self.assertAlmostEqual(spots.long_run(), (5.72 + 6) / (8.89 + 6), places=4)
+        self.assertGreater(spots.long_run([(50.0, 50.0)]), .95)              # orders that go on as they began
+        self.assertLess(spots.long_run([(50.0, 5.0)]), .3)
+        self.assertEqual(spots.long_run([(1.0, 900.0)]), 1.2)
+
+    def test_the_page_makes_the_same_sum(self):
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("no node here")
+        page = live.page_text()
+        i = page.index("function crowd(")
+        code = page[i:page.index("function below(", i)] + """
+          console.log(JSON.stringify([0, .01, .1, .3, .6, 1, 2].map(function (x) { return crowd(x, 1.25, [1.3, 1.05, .8]); })));"""
+        got = json.loads(subprocess.run([node, "-e", code], capture_output=True, text=True, check=True).stdout)
+        for x, y in zip([0, .01, .1, .3, .6, 1, 2], got):
+            self.assertAlmostEqual(spots.expected(x, None, 1.25, (1.3, 1.05, .8)), y, places=9)
+
+    def test_more_now_is_never_expected_to_earn_less(self):
+        got = [spots.expected(x / 50, 9.0, 1.25) for x in range(63)]
+        self.assertEqual(got, sorted(got))
 
 
 if __name__ == "__main__":

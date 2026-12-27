@@ -42,7 +42,7 @@ class Near:
     def __init__(self, ex):
         self.ex, self.live_book = ex, True
         self.steps = {OH: 0.001, MK: 0.01}
-        self.reward = {"program": True, "now": 1.5, "why": "", "avg": 1.4457, "min": 354.0}
+        self.reward = {"program": True, "now": 1.5, "why": "", "avg": 1.4457, "min": 354.0, "expect": 1.3}
         self.known, self.ago, self.price = {}, None, None
         self.cancelled, self.taps, self.changes = [], [], 0
 
@@ -107,7 +107,8 @@ class Review(Tap):
         d = self.review()
         self.assertEqual((d["title"], d["market"]), ("Bid 100 shares at 33¢", "Ohio, Democrat (States)"))
         self.assertEqual(d["lines"], ["If all of it fills, you buy 100 shares for $33.00.",
-                                      "Reward estimate: $1.4457 a day, the average of the last 6 hours."])
+                                      "Reward estimate: $1.3000 a day for the first 24 hours. The book now: $1.5000. "
+                                      "The average of the last 6 hours: $1.4457."])
         self.assertEqual(d["notes"], [])
         self.assertEqual({m for m, _p, _b in self.ex.calls}, {"GET"})
         self.assertEqual(self.ex.unsigned, 0)
@@ -206,10 +207,10 @@ class Review(Tap):
         self.near.reward = {"program": True, "now": 0.0, "why": "orders at better prices fill the Target Size",
                             "avg": 0.2, "min": 48.0}
         d = self.review()
-        self.assertIn("Reward estimate: $0.2000 a day, the average of the last 48 min.", d["lines"])
+        self.assertIn("Reward estimate: $0.0000 a day for the first 24 hours. The book now: $0.0000. The average of the last 48 min: $0.2000.", d["lines"])
         self.assertIn("It earns nothing now: orders at better prices fill the Target Size.", d["notes"])
         self.near.reward = {"program": True, "now": 1.25, "why": "", "avg": None, "min": 0.0}
-        self.assertIn("Reward estimate: $1.2500 a day on the book now.", self.review()["lines"])
+        self.assertIn("Reward estimate: $1.2500 a day for the first 24 hours. The book now: $1.2500.", self.review()["lines"])
         self.near.reward = {"program": False}
         self.assertIn("This market has no reward program now.", self.review()["lines"])
         self.near.reward = None
@@ -620,7 +621,8 @@ class Move(Tap):
         d = self.look()
         self.assertEqual((d["title"], d["go"], d["side"], d["price"], d["qty"]),
                          ("Move the bid for 100 shares from 32.5¢ to 33¢", "Move order", "bid", .33, 100.0))
-        self.assertEqual(d["lines"], ["Reward estimate: $1.4457 a day, the average of the last 6 hours.",
+        self.assertEqual(d["lines"], ["Reward estimate: $1.3000 a day for the first 24 hours. The book now: $1.5000. "
+                                      "The average of the last 6 hours: $1.4457.",
                                       "If all of it fills, you buy 100 shares for $33.00.",
                                       "The new order goes first. The old one is cancelled when the new one rests."])
         self.assertEqual(asked, [(OH, "bid", .33, 100.0, .325, 100.0)])       # the book is taken without the old order
@@ -929,7 +931,7 @@ class Running(unittest.IsolatedAsyncioTestCase):
         _c, d = await post(srv.port, "/live/order/review", json.dumps(
             {"slug": OH, "side": "bid", "price": "33", "qty": "100"}).encode(), GOOD)
         self.assertTrue(d["ok"], d)
-        self.assertRegex(d["lines"][1], r"^Reward estimate: \$0\.\d{4} a day, the average of the last \d+ min\.$")
+        self.assertRegex(d["lines"][1], r"^Reward estimate: \$0\.\d{4} a day for the first 24 hours\. The book now: \$0\.\d{4}\. The average of the last \d+ min: \$0\.\d{4}\.$")
         before = d["lines"][1]
         _c, p = await post(srv.port, "/live/order/place", json.dumps({"ticket": d["ticket"]}).encode(), GOOD)
         self.assertEqual((p["ok"], p["state"]), (True, "placed"), p)
@@ -938,7 +940,7 @@ class Running(unittest.IsolatedAsyncioTestCase):
         await self.read_orders(r)
         seen = r.mine.view(time.time())
         self.assertEqual([(o["id"], o["price"], o["qty"], o["pays"]) for o in seen["orders"]], [(p["id"], 0.33, 100.0, True)])
-        self.assertAlmostEqual(seen["orders"][0]["est_day"], float(re.search(r"\$([\d.]+)", before).group(1)), places=3)
+        self.assertAlmostEqual(seen["orders"][0]["est_day"], float(re.search(r"now: \$(\d+\.\d+)", before).group(1)), places=3)
         self.assertEqual(seen["events"][0]["kind"], "placed")
 
         self.ex.gone_lag = 30.0                                        # the list shows it for a while more

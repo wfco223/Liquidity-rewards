@@ -61,7 +61,7 @@ import time
 from . import negrisk
 from .notices import EARNED_S, GONE_S, STOPPED_S, WHY, Notices
 from .shares import basis
-from .spots import WINDOWS, if_filled, own_estimates, pair_of
+from .spots import WINDOWS, expected, LATER_S, SEEN_MS, if_filled, learn, long_run, own_estimates, pair_of
 from .words import count
 
 TRADE_API = "https://api.polymarket.us"
@@ -90,11 +90,12 @@ FILLS_KEEP, SEEN_KEEP = 300, 3000
 TAPE_KEEP, TAPE_S = 400, 2 * 86400.0      # his trades in one market; and those of a market he has no shares in
 QTY_EPS = 0.005
 # what an order keeps when it leaves the list, and has again when it is back
-GOES_ON = ("first_ms", "earned", "life_s", "paid_s", "pred", "est_at_place", "found", "cancel_ms", "holds")
+GOES_ON = ("first_ms", "earned", "life_s", "paid_s", "pred", "est_at_place", "found", "cancel_ms", "holds", "first_day", "later")
 GAP_MAX_S = 300.0
 EVENTS_KEEP = 300
 DONE_KEEP = 300
 CALIB_MIN_S = 600.0
+DAY_S = 86400.0
 DAYS_KEEP = 21
 QUARTER_S = 900
 QUARTERS_KEEP_S = 2 * 86400.0
@@ -370,6 +371,7 @@ class Mine:
         self.net: dict[str, float] = {}         # market -> shares he owns (less than 0: short)
         self.net_at = 0.0
         self.tape: dict[str, dict] = {}         # market -> trade -> [ms, side, shares, price]: what he paid
+        self._learned: tuple | None = None
         self.free_usd: float | None = None      # his buying power, when it was read
         self.trades_at = 0.0
         self.moved_at = 0.0
@@ -696,6 +698,11 @@ class Mine:
         for rec in self.by_market.get(slug, ()):
             if leaving(rec, now):
                 continue
+            self._first_day(rec, dt)
+            if (rec.get("life_s") or 0.0) >= LATER_S:           # its long run: [dollars, seconds]
+                later = rec.setdefault("later", [0.0, 0.0])
+                later[0] += rec["est_day"] * dt / DAY_S
+                later[1] += dt
             rec["life_s"] = rec.get("life_s", 0.0) + dt
             if rec["est_day"] > 0:
                 usd = rec["est_day"] * dt / 86400.0
@@ -710,6 +717,24 @@ class Mine:
                     str(int(now // QUARTER_S * QUARTER_S)), [0.0, 0.0])
                 part[0] += usd
                 part[1] = rec.get("pool") or 0.0
+
+    @staticmethod
+    def _first_day(rec: dict, dt: float) -> None:
+        """The first 24 hours that an order rests, which are what is
+        predicted: [dollars predicted, dollars measured, shares at the
+        start]. An order that a fill made smaller is predicted smaller."""
+        day, life = (rec.get("pred") or {}).get("day"), rec.get("life_s") or 0.0
+        if day is None or life >= DAY_S:
+            return
+        got = rec.get("first_day")
+        if got is None:
+            if life > 0:                        # it rested before this was kept
+                got = rec["first_day"] = [day * life / DAY_S, rec.get("earned") or 0.0, rec["qty"]]
+            else:
+                got = rec["first_day"] = [0.0, 0.0, rec["qty"]]
+        dt = min(dt, DAY_S - life)
+        got[0] += day * min(rec["qty"] / got[2], 1.0) * dt / DAY_S
+        got[1] += rec["est_day"] * dt / DAY_S
 
     def _quarter(self, now: float) -> list[float]:
         return self.quarters.setdefault(str(int(now // QUARTER_S * QUARTER_S)), [0.0, 0.0, 0.0])
@@ -769,6 +794,49 @@ class Mine:
             if v is not None:
                 rec["pred"][name] = round(v["avg"], 4)
                 rec["pred"][name + "_min"] = v["min"]
+        self._day_of(rec, self.learned(rec["first_ms"] / 1000.0))
+
+    def learned(self, now: float) -> tuple[float, ...]:
+        """How far his own orders were from the prediction (spots.learn),
+        worked out at most once in five minutes."""
+        if self._learned is None or not 0 <= now - self._learned[0] < 300.0:
+            got = []
+            for r in [*self.orders.values(), *self.done]:
+                if (r.get("life_s") or 0.0) >= CALIB_MIN_S and not r.get("holds"):
+                    self._day_of(r)
+                    d, p = self._graded(r), r.get("pred") or {}
+                    if d is not None and "raw" in p:
+                        got.append((p["part"], d[0] * p["raw"] / p["day"] if p["day"] > 0 else 0.0, d[1]))
+            self._learned = (now, learn(got))
+        return self._learned[1]
+
+    def fade(self) -> float:
+        """What an order earns in the long run, as a part of its first 24
+        hours (spots.long_run)."""
+        return long_run([(r["first_day"][1] * r["later"][1] / DAY_S, r["later"][0]) for r in [*self.orders.values(), *self.done]
+                         if r.get("later") and r.get("first_day") and not r.get("holds") and (r.get("first_ms") or 0) >= SEEN_MS])
+
+    @staticmethod
+    def _graded(rec: dict) -> list | None:
+        """[dollars predicted, dollars measured] over the first 24 hours, when they are known."""
+        if rec.get("first_day"):
+            return rec["first_day"][:2]
+        if "day" in (rec.get("pred") or {}) and rec["life_s"] <= DAY_S:
+            return [rec["pred"]["day"] * rec["life_s"] / DAY_S, rec.get("earned") or 0.0]
+        return None
+
+    def _day_of(self, rec: dict, learned: tuple[float, ...] = (1.0, 1.0, 1.0)) -> None:
+        """The number that is predicted for the first 24 hours
+        (spots.expected). An order from before it was kept gets it from
+        the parts that were written when it was placed."""
+        p, pool = rec.get("pred") or {}, rec.get("pool") or (self.terms.by_slug.get(rec["s"]) or {}).get("side_pool") or 0.0
+        if p.get("6h") is None or p.get("now") is None or pool <= 0:
+            return
+        if "part" not in p:
+            p["part"] = round(min(min(p["now"], p["6h"]) / pool, 1.0), 4)
+            p["raw"] = round(expected(p["now"], p["6h"], pool), 6)      # before the correction: what is learned from
+        if "day" not in p:
+            p["day"] = round(expected(p["now"], p["6h"], pool, learned), 6)
 
     def on_book(self, slug: str, now: float) -> None:
         """A book we have an order in changed: add up to now at the old
@@ -817,6 +885,16 @@ class Mine:
             meas = sum(r.get("earned") or 0.0 for r in rows)
             out[name] = {"n": len(rows), "pred": round(pred, 4), "meas": round(meas, 4),
                          "ratio": round(meas / pred, 3) if pred > 0 else None}
+        # the number that the page shows, over the first 24 hours of each order, and by how much one order misses it
+        got = []
+        for r in pool:
+            self._day_of(r)
+            d = self._graded(r)
+            if d is not None:
+                got.append(d)
+        pred, meas = sum(x[0] for x in got), sum(x[1] for x in got)
+        out["day"] = {"n": len(got), "pred": round(pred, 4), "meas": round(meas, 4), "ratio": round(meas / pred, 3) if pred > 0 else None,
+                      "miss": round(sum(abs(x[0] - x[1]) for x in got) / meas, 3) if meas > 0 else None}
         return out
 
     # -- the exchange's payouts ----------------------------------------------
@@ -1037,7 +1115,7 @@ class Mine:
         self.done.clear()
         self.done.extend(done)
         self.first = not self.orders
-        self.mark = {}
+        self.mark, self._learned = {}, None
         self._index()
         return True
 

@@ -29,6 +29,7 @@ a day if the book stood still all day, which it does not.
 
 from __future__ import annotations
 
+import bisect
 import collections
 from array import array
 
@@ -44,6 +45,15 @@ GRID = (50.0, 100.0, 250.0, 500.0, 1000.0)    # the page's order sizes
 PAST_EVERY_S = 60.0           # one reading a minute
 PAST_KEEP = 360               # six hours of them
 WINDOWS = (("1h", 3600.0), ("6h", 6 * 3600.0))
+CROWD = 0.4                   # an order that would hold the whole side is counted at this much less (expected)
+PARTS = (0.1, 0.4)            # a small part of a side, a middle one, a large one ...
+MIDDLES = (0.05, 0.25, 0.6)   # ... and the middle of each
+LEARN_USD = 6.0               # so much is counted as "just as predicted" with his own orders (learn)
+LEARN_LOW, LEARN_HIGH = 0.5, 1.5
+LATER_S = 2 * 86400.0         # after two days an order is in its long run (long_run)
+SEEN = (8.89, 5.72)           # his orders up to SEEN_MS: dollars a day on the first day, and the same orders after two days
+SEEN_MS = 1798347600000       # 2026-12-27 00:00 Eastern Time: newer orders are counted as they come
+FLAT_USD = 6.0                # dollars that count as "does not fade", from the recorded books (long_run)
 UNKNOWN = -1.0                # in a kept book reading, in place of the midpoint: not recorded from here
 
 
@@ -317,6 +327,89 @@ def to_target(levels, target: float) -> tuple:
         if cum >= target - EPS:
             break
     return tuple(out)
+
+
+def learn(got: list[tuple[float, float, float]]) -> tuple[float, ...]:
+    """What his own orders say of the prediction: for orders with a small,
+    a middle and a large part of a side, dollars measured over dollars
+    predicted. `got`: (part of the side, predicted, measured), of the first
+    24 hours of each order. LEARN_USD of orders that did just what was
+    predicted are counted with them, so that a few orders change little."""
+    out = []
+    for i in range(3):
+        some = [x for x in got if bisect.bisect_right(PARTS, x[0]) == i]
+        pred, meas = sum(x[1] for x in some), sum(x[2] for x in some)
+        out.append(round(min(max((meas + LEARN_USD) / (pred + LEARN_USD), LEARN_LOW), LEARN_HIGH), 4))
+    return tuple(out)
+
+
+def learned_at(part: float, learned: tuple[float, ...]) -> float:
+    """The correction for this part of a side, in a line between the middles of the three."""
+    if part <= MIDDLES[0]:
+        return learned[0]
+    for (a, b), (x, y) in zip(zip(MIDDLES, MIDDLES[1:]), zip(learned, learned[1:])):
+        if part <= b:
+            return x + (y - x) * (part - a) / (b - a)
+    return learned[-1]
+
+
+def expected(now: float, before: float | None, side_pool: float, learned: tuple[float, ...] = (1.0, 1.0, 1.0)) -> float:
+    """What an order will earn a day over its first 24 hours: the number
+    that is predicted.
+
+    Owner, 2026-12-26, with the hours before at 70% and 68%: "This is
+    clearly not well correlated. See what you can do to fix it." Tested on
+    the first 24 hours of 167 of his orders, and on 14,800
+    paper orders in the states:
+
+      the lower of the book now and the six hours before. The hours before
+      say nothing of a book that has just changed: an order at a price that
+      is now behind others was promised what the best price had earned;
+      less CROWD of it for a whole side. An order that would hold most of
+      a side does not stay alone: those of his above 60% of a side earned
+      half of what the book said, those under 30% all of it.
+
+    Measured over predicted went from 75% to 109%, the correlation from
+    0.55 to 0.78, and the miss of one order from 68% to 40%.
+
+    "Sorry I meant calibrated. The ev should take this into account" (the
+    same day): so what his own orders then did corrects it (learn). Tested
+    in the order of time, each order with only what was known a day before
+    it: measured over predicted 101%, and 94% to 115% for the small, the
+    middle and the large predictions (without it 86% to 124%)."""
+    x = now if before is None else min(now, before)
+    if side_pool <= 0:
+        return max(x, 0.0)
+    part = min(x / side_pool, 1.0)
+    return max(x * (1.0 - CROWD * part) * learned_at(part, learned), 0.0)
+
+
+def long_run(got: list[tuple[float, float]] = ()) -> float:
+    """What an order that is left where it is earns in the long run, as a
+    part of its first 24 hours.
+
+    Owner, 2026-12-26: "Are you addressing the decay of earnings over time
+    as well?", then "Either the expected value should be indefinite or I
+    should be choosing which orders I should keep each day. I don't think
+    the second makes much sense where I'm in a stable market and making
+    money ... But look into it". Looked into on the week of 12-21:
+
+      25 paper orders with the best EV, left alone, were worth $14.53,
+      $15.49 and $14.75 on their first three days: they did not fade.
+      Chosen again each day they were worth no more ($14.62 a day against
+      $14.93), for 15 changes a day. Taken off only when the EV went under
+      0: $16.29, for 3 changes a day (recorder/drops.py, worn_out).
+
+      His own orders did fade: after two days they earned 64% of their
+      first day (16 orders). Other people join a side that pays him, which
+      a paper order does not show.
+
+    So the expected value is that of an order that stays, at the level
+    between these two. `got`: for each newer order of his that was there
+    for more than two days, (what its first day would have paid for the
+    later time, what the later time paid)."""
+    was, then = SEEN[0] + sum(x[0] for x in got), SEEN[1] + sum(x[1] for x in got)
+    return round(min((then + FLAT_USD) / (was + FLAT_USD), 1.2), 4)
 
 
 def est_in(snap, side: str, price: float, qty: float, tick: float, term: dict) -> float:
@@ -660,9 +753,12 @@ class History:
 
 
 def rows(live, terms, stake_usd: float, window_min: float, now_ms: int,
-         past: Past | None = None, value=None) -> list[dict]:
+         past: Past | None = None, value=None, learned: tuple[float, ...] = (1.0, 1.0, 1.0),
+         fade: float = 1.0) -> list[dict]:
     """One row for each side of each watched market that has terms. With
-    `value` (recorder/value.py) each has what its fills would cost."""
+    `value` (recorder/value.py) each has what its fills would cost.
+    "expect" is the reward a day in the first 24 hours; "hold", which the
+    expected value takes, is that of the long run: `fade` of it (long_run)."""
     from .live import label
     out = []
     window_ms = int(window_min * 60000)
@@ -693,8 +789,9 @@ def rows(live, terms, stake_usd: float, window_min: float, now_ms: int,
                                      f"hi_{win}": round(v["hi"], 4), f"on_{win}": round(v["on"], 3),
                                      f"min_{win}": v["min"]})
             risk = {} if value is None else value.of(slug, side, r["price"], r["qty"], tick, *recent)
+            first = expected(r["est_day"], seen.get("avg_6h"), term.get("side_pool", 0.0), learned)
             out.append({
-                **seen, **risk,
+                **seen, **risk, "expect": round(first, 4), "hold": round(first * fade, 4),
                 "exit_price": f["rest_price"], "exit_est_day": round(f["rest_est_day"], 4),
                 "exit_gain": None if f["rest_gain"] is None else round(f["rest_gain"], 2),
                 "exit_pays": f["rest_kind"] == "pays",

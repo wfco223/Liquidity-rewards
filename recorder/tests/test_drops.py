@@ -293,6 +293,31 @@ class NotNeeded(unittest.TestCase):
         self.assertEqual(past.held_for("other", o, .001, VA, NOW, 1800), 0.0)
 
 
+class WornOut(unittest.TestCase):
+    """An old order that no longer pays for its fills (owner, 2026-12-26: "I don't think [choosing each day]
+    makes much sense where I'm in a stable market and making money")."""
+    def look(self, earns=.03, cost=1.0, **kw):
+        o = {**his("bid", .30, 100.0, "o"), "est_day": earns, "lately": earns, "share": .02, "life_s": 4 * 86400.0,
+             "first_day": [.5, .55, 100.0], **kw}
+        m = market({"0.30": "900"}, {"0.33": "900"}, [o])
+        return drops.worn_out({**m, "his": [o], "fills_day": lambda side, price: .1, "fill_cost": lambda side, price, qty: cost}, o)
+
+    def test_it_is_listed_with_a_cancel(self):
+        r = self.look()
+        self.assertEqual((r["state"], r["cancel"], r["fix"]), ("worn", "o", []))
+        self.assertEqual(r["why"], "It earned $0.55 a day at the start, 4 days ago. Now you have 2% of the side.")
+        self.assertEqual(r["say"], "It earns $0.03 a day now, and its fills cost about $0.10 a day. You can cancel it.")
+        self.assertIn("was expected to earn $0.40", self.look(first_day=None, pred={"day": .4})["why"])
+
+    def test_an_order_that_is_worth_something_stays(self):
+        self.assertIsNone(self.look(earns=.12))
+        self.assertIsNone(self.look(cost=.1))                             # much less than at the start, but its fills cost next to nothing
+        self.assertIsNone(self.look(life_s=3600.0))
+        self.assertIsNone(self.look(lately=.3))                           # only this minute is bad
+        self.assertIsNone(self.look(intent="SELL_LONG"))
+        self.assertIsNone(self.look(holds=True))
+
+
 class Less(unittest.TestCase):
     BIDS, ASKS = {"0.30": "900"}, {"0.31": "250", "0.32": "400"}
 
