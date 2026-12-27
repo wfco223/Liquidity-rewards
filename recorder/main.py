@@ -72,8 +72,8 @@ from .live import Live, Server, port_from
 from .mine import EARNINGS_EVERY_S, MINE_EVERY_S, Account, Mine, leaving, reward_day
 from .sink import Chunk, GitHubStore, LocalStore, Spool, iso
 from .small import SmallChunk
-from .spots import PAST_EVERY_S, WINDOWS, Past, levels_of, new_order, pair_of, rows as spot_rows
-from . import drops, handover, pools, private, refill, shares, summary, value
+from .spots import GRID, PAST_EVERY_S, WINDOWS, Past, levels_of, new_order, pair_of, rows as spot_rows
+from . import bundles, drops, handover, negrisk, pools, private, refill, shares, summary, value
 from .terms import HOST as TERMS_HOST, Terms
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -257,6 +257,7 @@ class Runner:
         self.orders_say = {"on": False, "note": ""}
         self.look_again = False       # an order tap wants the open list read at once
         self._spots_cache: dict = {}
+        self._bundles_cache: dict[float, tuple] = {}
         self._avg_cache: dict[tuple, tuple] = {}
         self._drops_cache = None
         self._widget_cache = None
@@ -617,6 +618,8 @@ class Runner:
         out["refill"] = dict(self.refill)
         out["handover"] = dict(self.handover)
         out["orders"] = dict(self.orders_say)
+        if self.mine is not None:           # only a page with a key has it (run)
+            out["paid"] = self.mine.paid_short(time.time())
         return out
 
     async def terms_loop(self) -> None:
@@ -935,6 +938,31 @@ class Runner:
         self._widget_cache = (now, got, news)
         return got
 
+    def bundles_view(self, stake: float, rows: list[dict], has: list[tuple], now: float) -> dict:
+        """The negative risk bundles for one order size (recorder/bundles.py),
+        worked out at most once in twenty seconds."""
+        hit = self._bundles_cache.get(stake)
+        if hit and 0 <= now - hit[0] < 20.0:
+            return hit[1]
+        m, by_size = self.mine, {stake: rows}
+        for size in GRID:
+            if size < stake:
+                by_size[size] = spot_rows(self.live, self.terms, size, 60.0, int(now * 1000), self.past, self.value)
+        his: dict[str, list[dict]] = {}
+        for o in m.orders.values():
+            if o["side"] == "ask" and o["price"] > 0 and not leaving(o, now):
+                his.setdefault(o["s"], []).append(o)
+
+        def estimate(slug: str, side: str, price: float, qty: float) -> float:
+            return new_order(self.live.books.bids[slug], self.live.books.asks.get(slug) or {}, self.live.tick.get(slug, 0.01),
+                             self.terms.by_slug[slug], side, price, qty)["est_day"]
+        good, no = bundles.build(by_size, has, his, {s for s, n in m.net.items() if n >= 1.0}, estimate, self.value.fill_cost)
+        got = {"rows": good, "no": no}
+        if len(self._bundles_cache) > 20:
+            self._bundles_cache.clear()
+        self._bundles_cache[stake] = (now, got)
+        return got
+
     def spots_view(self, stake: float, window_min: float) -> dict:
         """What /live/spots.json answers; worked out at most once in two
         seconds for the same question."""
@@ -952,7 +980,22 @@ class Runner:
         if self.mine is not None:           # only a page with a key has it (run): what he owns and has on order there
             got["own_read"] = self.mine.net_at > 0
             got["loose"] = self.mine.loose(now)
+            has, inside = self.mine.has(), {}
+            if self.value is not None:
+                got["bundles"] = self.bundles_view(key[0], [dict(r) for r in got["rows"]], has, now)
+                inside = {x["s"]: (x, b["n"]) for b in got["bundles"]["rows"] for x in b["legs"] if not x["his"]}
             for r in got["rows"]:
+                x, n = inside.get(r["s"], (None, 0)) if r["side"] == "ask" else (None, 0)
+                if x is not None and r.get("risk_day") is not None:     # beside the other asks of its bundle: the cost of the money is shared
+                    alone = r["fill_day"] * r["qty"] * (1.0 - r["price"]) * value.COC_DAY * value.TIED_DAYS
+                    less = max(alone - x["share"] * r["qty"] * (1.0 - r["price"]) / x["money"], 0.0)
+                    r["risk_day"], r["bundle"] = round(max(r["risk_day"] - less, 0.0), 4), n
+                neg = negrisk.fill(has, r["s"], r["side"], r["price"], r["qty"])
+                r["neg"] = neg if negrisk.matters(neg) else None
+                if r["neg"] and r.get("fill_cost") is not None:     # less money tied up by a fill costs less
+                    less = min((neg["alone"] - max(neg["take"], 0.0)) * value.COC_DAY * value.TIED_DAYS, r["fill_cost"])
+                    r["fill_cost"] = round(r["fill_cost"] - less, 2)
+                    r["risk_day"] = round(max(r["risk_day"] - r["fill_day"] * less, 0.0), 4)
                 his = [o for o in self.mine.by_market.get(r["s"], ()) if not leaving(o, now)]
                 r["own"] = self.mine.net.get(r["s"], 0.0)
                 r["my"] = [{k: o[k] for k in ("side", "price", "qty")} for o in his]
@@ -1099,7 +1142,8 @@ class Runner:
             rows.append(row)
         rows.sort(key=lambda r: -r["worth"])
         return {"now_ms": int(now * 1000), "read_at_ms": int(m.net_at * 1000), "error": m.error,
-                "free_usd": m.free_usd, "in_shares": total, "used": used, "rows": rows}
+                "free_usd": m.free_usd, "in_shares": total, "used": used, "rows": rows,
+                "money": negrisk.book(m.has(), [])}
 
     def _err(self, text: str) -> None:
         self.errors.append(f"{iso(time.time())} {text}"[:240])
@@ -1217,6 +1261,10 @@ class TapSide:
 
     def paid(self, slug: str) -> float | None:
         return self._there(self.r.mine.paid_for, slug)
+
+    def negative(self, slug: str, side: str, price: float, qty: float) -> dict:
+        """What a fill takes of his money, with negative risk and without."""
+        return self._there(lambda: negrisk.fill(self.r.mine.has(), slug, side, price, qty))
 
     def changed(self) -> None:
         self._there(lambda: self.r.mine.stir(time.time()))

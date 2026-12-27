@@ -503,7 +503,8 @@ class Tape(unittest.TestCase):
 
     def test_how_many_holdings_have_no_way_out_yet(self):
         m = self.tracker()
-        m.take_positions({"m-1": 10.0, "m-2": -5.0, "m-3": 4.0}, 1000.0)
+        m.take_positions({"m-1": 10.0, "m-2": -5.0, "m-3": 4.0, "not-watched": 9.0}, 1000.0)
+        m.live.books.bids = {"m-1": {}, "m-2": {}, "m-3": {}}
         self.assertEqual(m.loose(1000.0), 3)
         m.by_market = {"m-1": [{"side": "ask", "qty": 10.0}], "m-2": [{"side": "ask", "qty": 5.0}],
                        "m-3": [{"side": "ask", "qty": 3.0}]}

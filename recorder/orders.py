@@ -72,6 +72,7 @@ from v3.intents import BUY_LONG, BUY_SHORT, SELL_LONG, SELL_SHORT
 from v3.orders import QTY_MAX, OrderDesk, is_vpn_refusal, snap_price
 from v3.scoring import Book
 
+from . import negrisk
 from .live import label
 from .mine import fills_of
 from .shares import QTY_EPS, TAKER_FEE, taker_fee
@@ -96,6 +97,14 @@ NOTHING_SENT = " Nothing was sent."
 
 
 # -- words ---------------------------------------------------------------------
+
+def negative_words(neg: dict) -> str:
+    """What the fill takes when only one of the event can win."""
+    take = neg["take"]
+    return "Negative risk: only one outcome here can win, so a fill " + (
+        f"takes about {usd(take)} of your free money, not {usd(neg['alone'])}." if take >= 0.005 else
+        f"gives about {usd(-take)} back to you." if take <= -0.005 else "takes none of your free money.")
+
 
 def title_of(side: str, price: float, qty: float) -> str:
     return f"{'Bid' if side == 'bid' else 'Ask'} {shares(qty)} at {cents(price)}"
@@ -515,6 +524,12 @@ class Orders:
         position, and why the order earns nothing."""
         notes = []
         if plan.cost > 0:
+            try:
+                neg = self.near.negative(slug, side, price, qty)
+                if negrisk.matters(neg):
+                    plan.does += " " + negative_words(neg)
+            except Exception:  # noqa: BLE001 — information, never a gate
+                pass
             try:
                 power = self.client.buying_power()
             except Exception:  # noqa: BLE001 — information, never a gate

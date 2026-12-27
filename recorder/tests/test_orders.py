@@ -130,6 +130,16 @@ class Review(Tap):
         self.assertFalse(d["ok"])
         self.assertIn("could not be read", d["note"])
 
+    def test_negative_risk_is_in_the_words_when_it_changes_the_money(self):
+        first = lambda: self.review(side="ask", price="35")["lines"][0]  # noqa: E731
+        for neg, says in (({"take": -50.0, "alone": 65.0}, "gives about $50.00 back to you."),
+                          ({"take": 5.0, "alone": 65.0}, "takes about $5.00 of your free money, not $65.00."),
+                          ({"take": 0.0, "alone": 65.0}, "takes none of your free money.")):
+            self.near.negative = lambda *a, neg=neg: neg
+            self.assertTrue(first().endswith("Negative risk: only one outcome here can win, so a fill " + says), first())
+        self.near.negative = lambda *a: {"take": 65.0, "alone": 65.0}
+        self.assertNotIn("Negative risk", first())
+
     def test_what_the_order_does_comes_from_what_he_holds(self):
         does = lambda **kw: self.review(**kw)["lines"][0]  # noqa: E731
         self.assertEqual(does(side="ask", price="35"),
