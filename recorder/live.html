@@ -233,7 +233,7 @@
     <div class="card" id="mevents"><div class="empty">No change since the server started.</div></div>
     <footer>
       The server reads your open orders about each 20 seconds. <span id="mrule"></span>
-      "Predicted" is made one time, when the server first sees the order, for its first 24 hours: the lower of the book then and the average of the 6 hours before, less a part when the order holds much of its side. Later days are not predicted.
+      "Predicted" is made one time, when the server first sees the order, for its first 24 hours: the lower of the book then and the average of the 6 hours before, less a part when the order holds much of its side, corrected by how your earlier orders did. Later days are not predicted.
       "Measured" is the reward arithmetic on the order book as it was, added up at each change of the book while the order rests. A day is midnight to midnight Eastern Time.
       "Paid" is the exchange's own payout row for that market and day. The exchange posts it later, market by market, and cuts each one down to a whole cent.
       "Filled" comes from the trade record of the exchange. "Left the list" means that the order was cancelled outside this page, or that the exchange removed it.
@@ -713,7 +713,13 @@
     });
     $('stakes').replaceChildren(frag);
   }
-  function crowd(x, pool) { return pool > 0 ? x * (1 - 0.4 * Math.min(x / pool, 1)) : x; }      // CROWD in recorder/spots.py
+  // the same sums as expected() in recorder/spots.py: CROWD, and what his own orders taught (learned)
+  function crowd(x, pool, f) {
+    if (!(pool > 0)) return x;
+    var p = Math.min(x / pool, 1), m = [0.05, 0.25, 0.6];
+    f = f || [1, 1, 1];
+    return x * (1 - 0.4 * p) * (p <= m[0] ? f[0] : p <= m[1] ? f[0] + (f[1] - f[0]) * (p - m[0]) / (m[1] - m[0]) : p <= m[2] ? f[1] + (f[2] - f[1]) * (p - m[1]) / (m[2] - m[1]) : f[2]);
+  }
   function below(x) { return x <= -0.005; }          // it reads as less than nothing, to the cent
   function minus(x) { return (below(x) ? '\u2212' : '') + money(Math.abs(x)); }
   function signed(x) { return (x >= 0 ? 'gain ' : 'lose ') + money(Math.abs(x)); }
@@ -808,7 +814,7 @@
   function mathFor(box, r) {
     var side = r.side === 'bid' ? 'bid' : 'ask', other = r.side === 'bid' ? 'ask' : 'bid';
     para(box, '', [[sideWord(r) + ' side: ' + money(r.pred) + ' a day, expected for the first 24 hours']]);
-    para(box, '', ['It is the lower of the average (' + money(r.avg) + ') and the book now (' + money(r.est_day) + ')' + (Math.min(r.avg, r.est_day) - r.pred >= 0.005 ? ', less a part because you would hold ' + Math.round(100 * Math.min(r.avg, r.est_day) / r.side_pool) + '% of the side, and other people then join it' : '') + '.']);
+    para(box, '', ['It is the lower of the average (' + money(r.avg) + ') and the book now (' + money(r.est_day) + ')' + (Math.min(r.avg, r.est_day) - r.pred >= 0.005 ? ', less a part because you would hold ' + Math.round(100 * Math.min(r.avg, r.est_day) / r.side_pool) + '% of the side, and other people then join it' : '') + '. It is then corrected by how your own orders did against their predictions.']);
     var past = [];
     [['1h', 'last hour'], ['6h', 'last 6 hours']].forEach(function (w) {
       if (r['avg_' + w[0]] != null) past.push('The ' + w[1] + ' (' + Math.round(r['min_' + w[0]]) + ' min of readings): average ' + money(r['avg_' + w[0]])
@@ -889,7 +895,7 @@
       r.avg = has ? r['avg_' + w] : r.est_day;
       // what it is expected to earn in its first 24 hours (recorder/spots.py, expected): the lower of the average and the
       // book now, and less for an order that would hold a large part of the side, because other people then join it
-      r.pred = w === '6h' ? r.expect : crowd(Math.min(r.avg, r.est_day), r.side_pool);
+      r.pred = w === '6h' ? r.expect : crowd(Math.min(r.avg, r.est_day), r.side_pool, d.learned);
       r.lo = has ? r['lo_' + w] : r.est_day; r.hi = has ? r['hi_' + w] : r.est_day;
       r.on = has ? r['on_' + w] : (r.est_day > 0 ? 1 : 0);
       r.hmin = has ? r['min_' + w] : 0;
@@ -919,7 +925,7 @@
     $('rlead').textContent = [money(d.stake).replace('.00', '') + ' order', S.kind === 'wall' ? 'side needs shares' : '', S.stable ? 'stable' : '', S.lowOut ? 'low cost to get out' : '',
       S.win === 'now' || !hmax ? 'the book now' : hmax >= full ? (S.win === '1h' ? '1-hour average' : '6-hour average')
         : 'average of ' + (hmax >= 90 ? (Math.round(hmax / 6) / 10) + ' hours' : Math.round(hmax) + ' min')].filter(Boolean).join(' · ');
-    $('rfoot').textContent = (d.value ? 'EV is the expected value: the reward expected for the first 24 hours, less what fills cost. That cost comes from ' + Math.round(d.value.hours) + ' hours of recorded trading. ' : '') + 'These are estimates.'
+    $('rfoot').textContent = (d.value ? 'EV is the expected value: the reward expected for the first 24 hours, corrected by how your own orders did, less what fills cost. That cost comes from ' + Math.round(d.value.hours) + ' hours of recorded trading. ' : '') + 'These are estimates.'
       + (t.error ? ' The last read of the reward terms failed.' : '') + (d.own_read === false ? ' What you own is not read yet.' : '');
     var frag = document.createDocumentFragment();
     (S.rAll ? list : list.slice(0, 25)).forEach(function (r) { frag.appendChild(spotRow(r)); });

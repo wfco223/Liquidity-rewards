@@ -61,7 +61,7 @@ import time
 from . import negrisk
 from .notices import EARNED_S, GONE_S, STOPPED_S, WHY, Notices
 from .shares import basis
-from .spots import WINDOWS, expected, if_filled, own_estimates, pair_of
+from .spots import WINDOWS, expected, if_filled, learn, own_estimates, pair_of
 from .words import count
 
 TRADE_API = "https://api.polymarket.us"
@@ -371,6 +371,7 @@ class Mine:
         self.net: dict[str, float] = {}         # market -> shares he owns (less than 0: short)
         self.net_at = 0.0
         self.tape: dict[str, dict] = {}         # market -> trade -> [ms, side, shares, price]: what he paid
+        self._learned: tuple | None = None
         self.free_usd: float | None = None      # his buying power, when it was read
         self.trades_at = 0.0
         self.moved_at = 0.0
@@ -789,15 +790,43 @@ class Mine:
             if v is not None:
                 rec["pred"][name] = round(v["avg"], 4)
                 rec["pred"][name + "_min"] = v["min"]
-        self._day_of(rec)
+        self._day_of(rec, self.learned(rec["first_ms"] / 1000.0))
 
-    def _day_of(self, rec: dict) -> None:
+    def learned(self, now: float) -> tuple[float, ...]:
+        """How far his own orders were from the prediction (spots.learn),
+        worked out at most once in five minutes."""
+        if self._learned is None or not 0 <= now - self._learned[0] < 300.0:
+            got = []
+            for r in [*self.orders.values(), *self.done]:
+                if (r.get("life_s") or 0.0) >= CALIB_MIN_S and not r.get("holds"):
+                    self._day_of(r)
+                    d, p = self._graded(r), r.get("pred") or {}
+                    if d is not None and "raw" in p:
+                        got.append((p["part"], d[0] * p["raw"] / p["day"] if p["day"] > 0 else 0.0, d[1]))
+            self._learned = (now, learn(got))
+        return self._learned[1]
+
+    @staticmethod
+    def _graded(rec: dict) -> list | None:
+        """[dollars predicted, dollars measured] over the first 24 hours, when they are known."""
+        if rec.get("first_day"):
+            return rec["first_day"][:2]
+        if "day" in (rec.get("pred") or {}) and rec["life_s"] <= DAY_S:
+            return [rec["pred"]["day"] * rec["life_s"] / DAY_S, rec.get("earned") or 0.0]
+        return None
+
+    def _day_of(self, rec: dict, learned: tuple[float, ...] = (1.0, 1.0, 1.0)) -> None:
         """The number that is predicted for the first 24 hours
         (spots.expected). An order from before it was kept gets it from
         the parts that were written when it was placed."""
         p, pool = rec.get("pred") or {}, rec.get("pool") or (self.terms.by_slug.get(rec["s"]) or {}).get("side_pool") or 0.0
-        if "day" not in p and p.get("6h") is not None and p.get("now") is not None and pool > 0:
-            p["day"] = round(expected(p["now"], p["6h"], pool), 4)
+        if p.get("6h") is None or p.get("now") is None or pool <= 0:
+            return
+        if "part" not in p:
+            p["part"] = round(min(min(p["now"], p["6h"]) / pool, 1.0), 4)
+            p["raw"] = round(expected(p["now"], p["6h"], pool), 6)      # before the correction: what is learned from
+        if "day" not in p:
+            p["day"] = round(expected(p["now"], p["6h"], pool, learned), 6)
 
     def on_book(self, slug: str, now: float) -> None:
         """A book we have an order in changed: add up to now at the old
@@ -850,10 +879,9 @@ class Mine:
         got = []
         for r in pool:
             self._day_of(r)
-            if r.get("first_day"):
-                got.append(r["first_day"][:2])
-            elif "day" in r["pred"] and r["life_s"] <= DAY_S:
-                got.append([r["pred"]["day"] * r["life_s"] / DAY_S, r.get("earned") or 0.0])
+            d = self._graded(r)
+            if d is not None:
+                got.append(d)
         pred, meas = sum(x[0] for x in got), sum(x[1] for x in got)
         out["day"] = {"n": len(got), "pred": round(pred, 4), "meas": round(meas, 4), "ratio": round(meas / pred, 3) if pred > 0 else None,
                       "miss": round(sum(abs(x[0] - x[1]) for x in got) / meas, 3) if meas > 0 else None}
@@ -1077,7 +1105,7 @@ class Mine:
         self.done.clear()
         self.done.extend(done)
         self.first = not self.orders
-        self.mark = {}
+        self.mark, self._learned = {}, None
         self._index()
         return True
 

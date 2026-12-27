@@ -29,6 +29,7 @@ a day if the book stood still all day, which it does not.
 
 from __future__ import annotations
 
+import bisect
 import collections
 from array import array
 
@@ -45,6 +46,10 @@ PAST_EVERY_S = 60.0           # one reading a minute
 PAST_KEEP = 360               # six hours of them
 WINDOWS = (("1h", 3600.0), ("6h", 6 * 3600.0))
 CROWD = 0.4                   # an order that would hold the whole side is counted at this much less (expected)
+PARTS = (0.1, 0.4)            # a small part of a side, a middle one, a large one ...
+MIDDLES = (0.05, 0.25, 0.6)   # ... and the middle of each
+LEARN_USD = 6.0               # so much is counted as "just as predicted" with his own orders (learn)
+LEARN_LOW, LEARN_HIGH = 0.5, 1.5
 UNKNOWN = -1.0                # in a kept book reading, in place of the midpoint: not recorded from here
 
 
@@ -320,7 +325,31 @@ def to_target(levels, target: float) -> tuple:
     return tuple(out)
 
 
-def expected(now: float, before: float | None, side_pool: float) -> float:
+def learn(got: list[tuple[float, float, float]]) -> tuple[float, ...]:
+    """What his own orders say of the prediction: for orders with a small,
+    a middle and a large part of a side, dollars measured over dollars
+    predicted. `got`: (part of the side, predicted, measured), of the first
+    24 hours of each order. LEARN_USD of orders that did just what was
+    predicted are counted with them, so that a few orders change little."""
+    out = []
+    for i in range(3):
+        some = [x for x in got if bisect.bisect_right(PARTS, x[0]) == i]
+        pred, meas = sum(x[1] for x in some), sum(x[2] for x in some)
+        out.append(round(min(max((meas + LEARN_USD) / (pred + LEARN_USD), LEARN_LOW), LEARN_HIGH), 4))
+    return tuple(out)
+
+
+def learned_at(part: float, learned: tuple[float, ...]) -> float:
+    """The correction for this part of a side, in a line between the middles of the three."""
+    if part <= MIDDLES[0]:
+        return learned[0]
+    for (a, b), (x, y) in zip(zip(MIDDLES, MIDDLES[1:]), zip(learned, learned[1:])):
+        if part <= b:
+            return x + (y - x) * (part - a) / (b - a)
+    return learned[-1]
+
+
+def expected(now: float, before: float | None, side_pool: float, learned: tuple[float, ...] = (1.0, 1.0, 1.0)) -> float:
     """What an order will earn a day over its first 24 hours: the number
     that is predicted.
 
@@ -337,9 +366,18 @@ def expected(now: float, before: float | None, side_pool: float) -> float:
       half of what the book said, those under 30% all of it.
 
     Measured over predicted went from 75% to 109%, the correlation from
-    0.55 to 0.78, and the miss of one order from 68% to 40%."""
+    0.55 to 0.78, and the miss of one order from 68% to 40%.
+
+    "Sorry I meant calibrated. The ev should take this into account" (the
+    same day): so what his own orders then did corrects it (learn). Tested
+    in the order of time, each order with only what was known a day before
+    it: measured over predicted 101%, and 94% to 115% for the small, the
+    middle and the large predictions (without it 86% to 124%)."""
     x = now if before is None else min(now, before)
-    return max(x * (1.0 - CROWD * min(x / side_pool, 1.0)), 0.0) if side_pool > 0 else max(x, 0.0)
+    if side_pool <= 0:
+        return max(x, 0.0)
+    part = min(x / side_pool, 1.0)
+    return max(x * (1.0 - CROWD * part) * learned_at(part, learned), 0.0)
 
 
 def est_in(snap, side: str, price: float, qty: float, tick: float, term: dict) -> float:
@@ -683,7 +721,7 @@ class History:
 
 
 def rows(live, terms, stake_usd: float, window_min: float, now_ms: int,
-         past: Past | None = None, value=None) -> list[dict]:
+         past: Past | None = None, value=None, learned: tuple[float, ...] = (1.0, 1.0, 1.0)) -> list[dict]:
     """One row for each side of each watched market that has terms. With
     `value` (recorder/value.py) each has what its fills would cost."""
     from .live import label
@@ -717,7 +755,7 @@ def rows(live, terms, stake_usd: float, window_min: float, now_ms: int,
                                      f"min_{win}": v["min"]})
             risk = {} if value is None else value.of(slug, side, r["price"], r["qty"], tick, *recent)
             out.append({
-                **seen, **risk, "expect": round(expected(r["est_day"], seen.get("avg_6h"), term.get("side_pool", 0.0)), 4),
+                **seen, **risk, "expect": round(expected(r["est_day"], seen.get("avg_6h"), term.get("side_pool", 0.0), learned), 4),
                 "exit_price": f["rest_price"], "exit_est_day": round(f["rest_est_day"], 4),
                 "exit_gain": None if f["rest_gain"] is None else round(f["rest_gain"], 2),
                 "exit_pays": f["rest_kind"] == "pays",

@@ -465,6 +465,12 @@ class Tracking(unittest.TestCase):
         day = spots.expected(1.0, .5, m.terms.by_slug[SLUG]["side_pool"])
         self.assertEqual(c["n"], 1)
         self.assertAlmostEqual(c["pred"], day / 2, places=3)
+        # and what is learned from it: .2 measured, day / 2 predicted, for a part of the side of .5 / the pool
+        part = .5 / m.terms.by_slug[SLUG]["side_pool"]
+        self.assertEqual(m.learned(1000.0), spots.learn([(part, day / 2, .2)]))
+        again = tracker()
+        self.assertTrue(again.take_state(json.loads(json.dumps(m.state()))))
+        self.assertEqual(again.learned(1000.0), m.learned(1000.0))
 
     def test_the_view_has_what_the_page_shows(self):
         m = tracker()

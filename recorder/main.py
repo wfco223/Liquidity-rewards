@@ -775,6 +775,10 @@ class Runner:
                         levels_of(self.live.books.asks.get(slug) or {}, False))
         return None
 
+    def learned(self) -> tuple[float, ...]:
+        """The correction of the predicted reward from his own orders (recorder/spots.py, learn)."""
+        return self.mine.learned(time.time()) if self.mine is not None else (1.0, 1.0, 1.0)
+
     def estimate_now(self, slug: str, side: str, price: float, qty: float, old_price: float = 0.0,
                      old_qty: float = 0.0) -> dict | None:
         """What one new order would earn a day: the average over the last
@@ -795,7 +799,7 @@ class Runner:
         best = next(iter(levels_of(book[side], side == "bid")), (price, 0.0))[0]
         return {"program": True, "now": one["est_day"], "why": one["why"], "holds": one["far"], "target": term["target"],
                 "rare": value.place(tick, abs(best - price)) <= drops.RARE,
-                "expect": expected(one["est_day"], past["avg"] if past else None, term.get("side_pool") or 0.0),
+                "expect": expected(one["est_day"], past["avg"] if past else None, term.get("side_pool") or 0.0, self.learned()),
                 "avg": past["avg"] if past else None, "min": past["min"] if past else 0.0}
 
     def give_handover(self) -> dict:
@@ -930,7 +934,7 @@ class Runner:
         news = [n["at"] for n in self.mine.notices.rows.values()] if self.mine is not None else []
         if self._widget_cache and now - self._widget_cache[0] < 10.0 and self._widget_cache[2] == news:
             return self._widget_cache[1]
-        rows = spot_rows(self.live, self.terms, summary.STAKE, 60.0, int(now * 1000), self.past, self.value)
+        rows = spot_rows(self.live, self.terms, summary.STAKE, 60.0, int(now * 1000), self.past, self.value, self.learned())
         got = summary.build(self.status(), rows,
                             self.mine.view(now) if self.mine is not None else None,
                             {*self.mine.by_market, *self.mine.net} if self.mine is not None else set(),
@@ -948,7 +952,7 @@ class Runner:
         m, by_size = self.mine, {stake: rows}
         for size in GRID:
             if size < stake:
-                by_size[size] = spot_rows(self.live, self.terms, size, 60.0, int(now * 1000), self.past, self.value)
+                by_size[size] = spot_rows(self.live, self.terms, size, 60.0, int(now * 1000), self.past, self.value, self.learned())
         his: dict[str, list[dict]] = {}
         for o in m.orders.values():
             if o["side"] == "ask" and o["price"] > 0 and not leaving(o, now):
@@ -975,8 +979,8 @@ class Runner:
         got = {"now_ms": int(now * 1000), "stake": stake, "window_min": window_min,
                "started_ms": int(self.started * 1000),
                "rows": spot_rows(self.live, self.terms, stake, window_min, int(now * 1000),
-                                 self.past, self.value),
-               "terms": self.terms.report(),
+                                 self.past, self.value, self.learned()),
+               "terms": self.terms.report(), "learned": self.learned(),
                "value": self.value_view()}
         if self.mine is not None:           # only a page with a key has it (run): what he owns and has on order there
             got["own_read"] = self.mine.net_at > 0
