@@ -106,6 +106,9 @@ SIDES_KEEP_S = 7 * 3600.0
 LATELY_S = 300.0              # what an order earns, smoothed over about five minutes: a short gap is no drop
 
 
+TAX_RATE = 0.22               # the part of the paid rewards that the page shows to set aside for tax (owner's number, from his old pay page)
+
+
 def num(v) -> float:
     """A number as the exchange sends it: a plain number, a string, or a
     small record ({"value": "0.03", "currency": "USD"}, or units and
@@ -1006,6 +1009,15 @@ class Mine:
         return None
 
     # -- what the page is sent -----------------------------------------------
+    def paid_sum(self) -> dict:
+        """All that the exchange has paid so far, what it has posted and not
+        paid yet, and the part of the paid money to set aside for tax.
+        Owner, 2026-12-29: "I got paid. Can you show what portion should be
+        set aside for taxes?" The rate is the one of his old pay page."""
+        paid = sum(p["usd"] for p in self.paid.values() if p.get("status") == "PAID")
+        wait = sum(p["usd"] for p in self.paid.values() if p.get("status") == "PENDING")
+        return {"paid": round(paid, 2), "pending": round(wait, 2), "tax_rate": TAX_RATE, "tax": round(paid * TAX_RATE, 2)}
+
     def view(self, now: float) -> dict:
         from .live import label
         orders, has = [], self.has()
@@ -1041,7 +1053,7 @@ class Mine:
         return {"now_ms": int(now * 1000), "read_at_ms": int(self.read_at * 1000),
                 "paid_at_ms": int(self.paid_at * 1000), "error": self.error,
                 "orders": orders, "est_day": round(sum(r["est_day"] for r in orders), 4),
-                "events": list(self.events)[::-1][:100], "days": self.days(now),
+                "events": list(self.events)[::-1][:100], "days": self.days(now), "paid_sum": self.paid_sum(),
                 "notices": self.notice_rows(),
                 "money": negrisk.book(has, [r for r in self.orders.values() if r["price"] > 0 and not leaving(r, now)])
                 if self.net_at else None, "free_usd": self.free_usd,
