@@ -655,8 +655,13 @@ class Page(unittest.TestCase):
     def test_the_site_opens_on_it(self):
         page = live.page_text()
         tabs = re.findall(r'id="tabb-(\w+)"([^>]*)>([^<]+)', page)
-        self.assertEqual([t[0] for t in tabs], ["fix", "rest", "live", "mine", "own"])
-        self.assertEqual((tabs[0][2], 'class="on"' in tabs[0][1]), ("Recommended", True))
+        # owner, 2026-12-29: "a recommendations/status/summary page, a markets (that I'm not in), an orders (where I'm
+        # resting but own no shares), and a shares page"
+        self.assertEqual([(t[0], t[2]) for t in tabs], [("fix", "Summary"), ("rest", "Markets"), ("mine", "Orders"), ("own", "Shares")])
+        self.assertEqual('class="on"' in tabs[0][1], True)
+        self.assertIn('id="golive"', page)                       # the recorder's own page keeps a button, under "Show more detail"
+        self.assertIn("body:not(.full) .x { display: none !important; }", page)
+        self.assertIn("!heldWords(r).length", page)              # Markets leaves out the markets that he is in
         self.assertEqual(re.findall(r'<section id="tab-(\w+)"( hidden)?>', page)[0], ("fix", ""))
         self.assertEqual({h for _t, h in re.findall(r'<section id="tab-(\w+)"( hidden)?>', page)[1:]}, {" hidden"})
         self.assertIn("tab: 'fix'", page)

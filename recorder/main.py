@@ -1174,6 +1174,9 @@ class Runner:
                 for s, d, side in ((slug, one, row["side"]), (other, pair, "ask")):
                     row["orders"] += [{"s": s, **{k: o[k] for k in ("id", "side", "price", "qty", "est_day", "pays", "why")}}
                                       for o in (d["his"] if d else ()) if o["side"] == side]
+                # an order on the side of his shares: a fill makes the holding larger. The Orders page leaves these markets out
+                row["adds"] = [{"s": slug, **{k: o[k] for k in ("id", "side", "price", "qty", "est_day", "pays", "why")}}
+                               for o in one["his"] if o["side"] != row["side"]]
                 if pair:
                     row["other"] = {"s": other, "name": label(other)[1], "ask": min(map(float, pair["asks"]), default=None)}
             rows.append(row)

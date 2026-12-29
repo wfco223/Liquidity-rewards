@@ -72,6 +72,17 @@ class Paid(unittest.TestCase):
             "2026-12-25|a": 7.0, "2026-12-25|b": .53, "2026-12-24|a": 6.75, "2026-12-19|a": 1.0, "2026-12-18|a": 50.0}.items()}
         self.assertEqual(m.paid_short(now), {"day": "2026-12-25", "usd": 7.53, "week": 15.28})
 
+    def test_the_paid_sum_and_the_part_for_tax(self):
+        """Owner, 2026-12-29: "I got paid. Can you show what portion should be set aside for taxes?" Only money that the
+        exchange has paid counts; a row that waits is shown beside it, a skipped row not at all."""
+        m = Mine.__new__(Mine)
+        m.paid = {}
+        self.assertEqual(m.paid_sum(), {"paid": 0.0, "pending": 0.0, "tax_rate": 0.22, "tax": 0.0})
+        m.paid = {"2026-01-01|a": {"usd": 2.0, "status": "PAID"}, "2026-01-02|a": {"usd": 10.0, "status": "PAID"},
+                  "2026-01-02|b": {"usd": 8.0, "status": "PAID"}, "2026-01-05|a": {"usd": 5.0, "status": "PENDING"},
+                  "2026-01-05|b": {"usd": 0.4, "status": "SKIPPED_BELOW_MINIMUM"}}
+        self.assertEqual(m.paid_sum(), {"paid": 20.0, "pending": 5.0, "tax_rate": 0.22, "tax": 4.4})
+
 
 if __name__ == "__main__":
     unittest.main()

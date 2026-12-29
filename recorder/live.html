@@ -54,6 +54,16 @@
   button.on { border-color: var(--accent); color: var(--accent); font-weight: 600; }
   button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   .more { width: 100%; border: 0; border-top: 1px solid var(--line); border-radius: 0; color: var(--accent); }
+  /* the simple view (owner, 2026-12-29: "simplify all the tabs at the top. There's just too much information"): .x shows only with
+     "Show more detail", .s only without it */
+  body:not(.full) .x { display: none !important; }
+  body.full .s { display: none !important; }
+  #fullb { margin: 16px 0 6px; border: 1px solid var(--line); border-radius: 8px; }
+  .three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .three b { display: block; font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .three span { display: block; color: var(--dim); font-size: 12px; line-height: 1.3; }
+  #golive { margin: 0 0 6px; border: 1px solid var(--line); border-radius: 8px; }
+  .spot .money.pos, .lead .pos { color: var(--ok); } .lead .neg { color: var(--bad); }
   #sheet { position: fixed; inset: 0; z-index: 10; background: rgba(0,0,0,.45); display: flex; align-items: flex-end; justify-content: center; }
   #sheet[hidden], #keybox[hidden], .note[hidden], .math[hidden] { display: none; }
   .panel { background: var(--card); width: 100%; max-width: 760px; max-height: 86vh; overflow: auto;
@@ -75,6 +85,7 @@
   .tabs small { display: inline-block; min-width: 17px; margin-left: 3px; border-radius: 9px; padding: 0 5px; font-size: 11.5px; line-height: 17px; font-weight: 700; background: var(--accent); color: var(--on); }
   section[hidden] { display: none; }
   .lead { margin: 12px 0 8px; font-size: 14px; line-height: 1.45; }
+  #mmoney { margin-bottom: 0; } #fshares { margin-top: 2px; cursor: pointer; }
   .lead b { font-weight: 600; }
   .ctl { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
   .ctl > span { color: var(--dim); font-size: 13px; margin-right: 2px; }
@@ -168,10 +179,9 @@
   </div>
 
   <div class="tabs" role="tablist">
-    <button type="button" id="tabb-fix" class="on" role="tab" aria-selected="true">Recommended</button>
-    <button type="button" id="tabb-rest" role="tab" aria-selected="false">Where to rest</button>
-    <button type="button" id="tabb-live" role="tab" aria-selected="false">Live</button>
-    <button type="button" id="tabb-mine" role="tab" aria-selected="false">My orders</button>
+    <button type="button" id="tabb-fix" class="on" role="tab" aria-selected="true">Summary</button>
+    <button type="button" id="tabb-rest" role="tab" aria-selected="false">Markets</button>
+    <button type="button" id="tabb-mine" role="tab" aria-selected="false">Orders<small id="ocount" hidden></small></button>
     <button type="button" id="tabb-own" role="tab" aria-selected="false">Shares<small id="hcount" hidden></small></button>
   </div>
 
@@ -179,8 +189,12 @@
     <p class="big" id="fnow" hidden></p>
     <p class="delta" id="fdelta" hidden></p>
     <p class="sub" id="flead">Waiting for the first read of your orders.</p>
+    <p class="lead" id="mmoney" hidden></p>
+    <p class="lead" id="fshares" hidden></p>
     <div id="fbox"></div>
-    <footer id="ffoot" hidden>Each button is the way with the least risk. These are estimates from the order book now. "Fills cost" is what orders like this one lose when they fill. A button shows you the exact order first. Nothing goes out before your second tap.</footer>
+    <h2 id="mpaidh">Paid <span id="mpaidat" class="x"></span></h2>
+    <div class="card" id="mdays"><div class="empty">No day is measured yet.</div></div>
+    <footer id="ffoot" class="x" hidden>Each button is the way with the least risk. These are estimates from the order book now. "Fills cost" is what orders like this one lose when they fill. A button shows you the exact order first. Nothing goes out before your second tap.</footer>
   </section>
 
   <section id="tab-rest" hidden>
@@ -189,7 +203,7 @@
       <button type="button" id="r-ask" aria-pressed="false">Asks</button>
       <button type="button" id="r-bundle" aria-pressed="false">Bundles</button>
     </div>
-    <div class="line"><span id="rlead">Waiting for the reward terms.</span>
+    <div class="line"><span id="rlead" class="x">Waiting for the reward terms.</span>
       <button type="button" id="ropt" aria-expanded="false" aria-controls="ropts">Options</button></div>
     <div id="ropts" hidden>
       <div class="ctl"><span>Order size</span><span id="stakes"></span></div>
@@ -198,6 +212,7 @@
         <button type="button" id="k-wall" aria-pressed="false">Side needs shares</button>
         <button type="button" id="k-stable" class="on" aria-pressed="true">Stable only</button>
         <button type="button" id="k-out" aria-pressed="false">Low cost to get out</button>
+        <button type="button" id="k-mine" aria-pressed="false">Also markets that I am in</button>
       </div>
       <div class="ctl">
         <select id="rwin" aria-label="Time window of the estimate">
@@ -217,21 +232,17 @@
       </div>
     </div>
     <div class="card" id="spots"><div class="empty">Waiting for the first data.</div></div>
-    <footer id="rfoot"></footer>
+    <footer id="rfoot" class="x"></footer>
   </section>
 
   <section id="tab-mine" hidden>
     <p class="lead" id="mlead">Waiting for the first read of your orders.</p>
-    <p class="lead" id="mmoney" hidden></p>
-    <h2 id="mpaidh">Paid <span id="mpaidat"></span></h2>
-    <div class="card" id="mdays"><div class="empty">No day is measured yet.</div></div>
-    <h2>Orders</h2>
     <div class="card" id="mine"><div class="empty">No data yet.</div></div>
-    <h2>Predicted against measured</h2>
-    <div class="card" id="mcalib"><div class="empty">No order has rested for 10 minutes yet.</div></div>
+    <h2 class="x">Predicted against measured</h2>
+    <div class="card x" id="mcalib"><div class="empty">No order has rested for 10 minutes yet.</div></div>
     <h2>Changes</h2>
     <div class="card" id="mevents"><div class="empty">No change since the server started.</div></div>
-    <footer>
+    <footer class="x">
       The server reads your open orders about each 20 seconds. <span id="mrule"></span>
       "Predicted" is made one time, when the server first sees the order, for its first 24 hours: the lower of the book then and the average of the 6 hours before, less a part when the order holds much of its side, corrected by how your earlier orders did. Later days are not predicted.
       "Measured" is the reward arithmetic on the order book as it was, added up at each change of the book while the order rests. A day is midnight to midnight Eastern Time.
@@ -244,8 +255,8 @@
   <section id="tab-own" hidden>
     <p class="lead" id="hlead">Waiting for the first read of your shares.</p>
     <p class="lead" id="hmoney" hidden></p>
-    <div class="card" id="held"><div class="empty">No data yet.</div></div>
-    <footer id="hfoot"></footer>
+    <div id="held"><div class="card"><div class="empty">No data yet.</div></div></div>
+    <footer id="hfoot" class="x"></footer>
   </section>
 
   <section id="tab-live" hidden>
@@ -277,6 +288,8 @@
   </section>
 </div>
 
+<button type="button" id="fullb" class="more">Show more detail</button>
+<button type="button" id="golive" class="more x">The recorder: live books and trades</button>
 <div id="sheet" hidden>
   <div class="panel" role="dialog" aria-modal="true" aria-labelledby="bname">
     <div class="phead">
@@ -314,7 +327,7 @@
   var POLL_MS = 1000, TRADES_SHOWN = 10, TRADES_MAX = 300;
   var S = { v: null, boot: null, markets: {}, labels: {}, trades: [], group: '', sort: 'name', paused: false,
             showAll: false, open: null, fails: 0, key: '', timer: null, busy: false, lastOk: 0, dirty: true,
-            tab: 'fix', fixAt: 0, fixBusy: false, fix: null, stake: 100, rside: 'bid', kind: 'pays', stable: true, lowOut: false, rsort: 'ev', win: '6h', spots: null, spotsAt: 0, spotsBusy: false, rAll: false, mineAt: 0, mineBusy: false, mine: null, ownAt: 0, ownBusy: false, own: null };
+            tab: 'fix', fixAt: 0, fixBusy: false, fix: null, stake: 100, rside: 'bid', kind: 'pays', stable: true, lowOut: false, rsort: 'ev', win: '6h', spots: null, spotsAt: 0, spotsBusy: false, rAll: false, mineAt: 0, mineBusy: false, mine: null, ownAt: 0, ownBusy: false, own: null, withMine: false, actN: null };
   try { S.key = localStorage.getItem('dash_key') || ''; S.stake = parseFloat(localStorage.getItem('rec_stake')) || 100;
     if (['ask', 'bundle'].indexOf(localStorage.getItem('rec_side')) >= 0) S.rside = localStorage.getItem('rec_side'); } catch (e) {}
 
@@ -373,7 +386,7 @@
     $('sub').textContent = parts.join(' · ');
     $('sub').hidden = S.tab !== 'live';          // the recorder's own numbers: on the Live tab only
     var pd = st.paid;
-    $('paid').hidden = !pd;
+    $('paid').hidden = !pd || S.tab !== 'fix';
     if (pd) $('paid').replaceChildren(el('b', '', 'Paid ' + money(pd.usd)), document.createTextNode(' for ' + dayName(pd.day).split(', ')[1] + ' '), el('small', '', '· 7 days: ' + money(pd.week)));
     var notes = [];
     if (st.note) notes.push(st.note);
@@ -751,7 +764,11 @@
     if (free != null) t.push('. Free now: ', [money(free)]);
     var saves = orders ? m.most_saves : m.now_saves;
     t.push('. Negative risk ', saves >= 0.5 ? ['saves ' + money(saves)] : 'saves nothing here now', saves >= 0.5 ? (orders ? ' of that, if every order fills.' : ' of that.') : ': it helps only when you are short more than one outcome of an event.');
-    p.replaceChildren.apply(p, t.map(function (x) { return typeof x === 'string' ? document.createTextNode(x) : el('b', '', x[0]); }));
+    var full = el('span', 'x'), brief = el('span', 's');
+    full.replaceChildren.apply(full, t.map(function (x) { return typeof x === 'string' ? document.createTextNode(x) : el('b', '', x[0]); }));
+    if (orders) brief.replaceChildren(document.createTextNode('Free '), el('b', '', free == null ? 'not read' : money(free)));
+    p.className = 'lead' + (orders ? '' : ' x');
+    p.replaceChildren(brief, full);
   }
   function spotRow(r) {
     var held = heldWords(r), n = el('div', 'spot' + (held.length ? ' mine' : '')), top = el('div', 'pair'), low = el('div', 'pair');
@@ -760,11 +777,11 @@
     top.appendChild(nm);
     top.appendChild(S.rsort === 'ev' && r.ev != null ? el('span', 'money' + (below(r.ev) ? ' neg' : ''), 'EV ' + minus(r.ev) + ' a day') : el('span', 'money', money(r.pred) + ' a day'));
     low.appendChild(el('span', 'what', sideWord(r) + ' ' + pc(r.price) + (r.kind === 'pays' ? '' : ' · needs ' + shares(r.gap) + ' shares')));
-    low.appendChild(el('span', 'pct', r.kind !== 'pays' ? money(r.cost) + ' order' : r.exit_price == null ? 'No exit price now'
+    low.appendChild(el('span', 'pct x', r.kind !== 'pays' ? money(r.cost) + ' order' : r.exit_price == null ? 'No exit price now'
       : 'Exit at ' + pc(r.exit_price) + ': ' + (r.exit_pays ? money(r.exit_est_day) + ' a day' : '$0')));
     n.appendChild(top); n.appendChild(low);
     if (held.length || r.neg || r.bundle) {
-      var h = el('div', 'held');
+      var h = el('div', 'held x');
       held.forEach(function (t) { h.appendChild(el('span', 'tag', t)); });
       if (r.bundle) h.appendChild(el('span', 'tag', 'EV in a bundle of ' + r.bundle));
       if (r.neg) h.appendChild(el('span', 'tag ok', 'Negative risk: a fill ' + negWords(r.neg)));
@@ -846,10 +863,10 @@
     var news = b.legs.filter(function (x) { return !x.his; }), old = b.legs.filter(function (x) { return x.his; });
     top.appendChild(nm); top.appendChild(el('span', 'money', 'EV ' + minus(b.ev) + ' a day'));
     low.appendChild(el('span', 'what', b.money < 0.5 ? 'Takes no more money' : money(b.money) + ' for all' + (b.alone - b.money >= 0.5 ? ', not ' + money(b.alone) : '')));
-    low.appendChild(el('span', 'pct', 'reward ' + money(b.reward) + ' a day'));
+    low.appendChild(el('span', 'pct x', 'reward ' + money(b.reward) + ' a day'));
     c.appendChild(top); c.appendChild(low);
     old.forEach(function (x) {
-      var l = el('div', 'l3'), who = x.name.split(', ').pop().replace(/^Democrat$/, 'Dem').replace(/^Republican$/, 'Rep');
+      var l = el('div', 'l3 x'), who = x.name.split(', ').pop().replace(/^Democrat$/, 'Dem').replace(/^Republican$/, 'Rep');
       l.appendChild(el('span', 'tag ok', x.his === 'short' ? 'You are short' : 'Your ask'));
       l.appendChild(document.createTextNode(' ' + who + ': ' + exact(x.qty) + ' at ' + pc(x.price) + (x.his === 'short' ? '' : ' · reward ' + money(x.reward) + ' a day · EV ' + minus(x.ev) + ' a day')));
       c.appendChild(l);
@@ -889,7 +906,7 @@
       box.replaceChildren(el('div', 'empty', 'No reward terms yet.'));
       return;
     }
-    var all = d.rows.filter(function (r) { return r.kind === S.kind; }), hmax = 0;
+    var all = d.rows.filter(function (r) { return r.kind === S.kind && (S.withMine || !heldWords(r).length); }), hmax = 0;      // "markets (that I'm not in)"
     all.forEach(function (r) {
       var w = S.win, has = w !== 'now' && r['avg_' + w] != null;
       r.avgd = has;
@@ -959,47 +976,56 @@
   }
   function drawMine(d) {
     S.mine = d;
-    var lead = $('mlead'), n = d.orders.filter(function (r) { return !r.cancel_ms; }).length;
+    var has = d.own || {}, list = d.orders.filter(function (r) { return !(Math.abs(has[r.s] || 0) >= 0.005); });       // an order beside his shares is on the Shares page
+    var lead = $('mlead'), n = list.filter(function (r) { return !r.cancel_ms; }).length, rate = list.reduce(function (a, r) { return a + r.est_day; }, 0);
+    var idle = list.filter(function (r) { return !r.pays && !r.holds && !r.cancel_ms; }).length;
+    $('ocount').hidden = !idle; $('ocount').textContent = idle || '';
     lead.replaceChildren();
     if (!d.read_at_ms) {
       lead.textContent = d.error || 'Waiting for the first read of your orders.';
     } else {
-      [[n + (n === 1 ? ' order rests' : ' orders rest')], ' now. Rate now for all: ', [fine(d.est_day, 4) + ' a day'],
-       '. Last read at ' + clock(d.read_at_ms) + '.' + (d.error ? ' ' + d.error : '')].forEach(function (x) {
-        lead.appendChild(typeof x === 'string' ? document.createTextNode(x) : el('b', '', x[0]));
+      var lf = el('span', 'x'), ls = el('span', 's');
+      [[n + (n === 1 ? ' order rests' : ' orders rest')], ' now where you own no shares. Rate now for them: ', [fine(rate, 4) + ' a day'],
+       '. Last read at ' + clock(d.read_at_ms) + '.'].forEach(function (x) {
+        lf.appendChild(typeof x === 'string' ? document.createTextNode(x) : el('b', '', x[0]));
       });
+      ls.replaceChildren(el('b', '', n + (n === 1 ? ' order' : ' orders')), document.createTextNode(' · '), el('b', '', money(rate) + ' a day'), document.createTextNode(idle ? ' · ' + idle + (idle === 1 ? ' earns' : ' earn') + ' nothing' : ''));
+      lead.replaceChildren(ls, lf, document.createTextNode(d.error ? ' ' + d.error : ''));
     }
     moneyLine($('mmoney'), d.money, d.free_usd, true);
     var frag = document.createDocumentFragment();
-    d.orders.forEach(function (r) {
+    list.slice().sort(function (a, b) { return (a.pays || a.holds ? 1 : 0) - (b.pays || b.holds ? 1 : 0) || b.est_day - a.est_day; }).forEach(function (r) {      // what earns nothing comes first
       var c = el('div', 'spot'), top = el('div', 'top'), nm = el('b', '', r.name + ' ');
       nm.appendChild(el('small', '', r.group));
       top.appendChild(nm);
-      top.appendChild(el('span', 'money', fine(r.est_day, 4) + ' a day'));
-      top.appendChild(el('span', 'what', (r.side === 'bid' ? 'Bid ' : 'Ask ') + (r.price > 0 ? pc(r.price) : 'price not read') + ' · ' + shares(r.qty) + ' shares · ' + (Math.round(r.share * 1000) / 10) + '% of the side'));
-      top.appendChild(el('span', 'pct', 'now'));
+      var mo = el('span', 'money'), wh = el('span', 'what', (r.side === 'bid' ? 'Bid ' : 'Ask ') + (r.price > 0 ? pc(r.price) : 'price not read') + ' · ' + shares(r.qty) + ' shares');
+      mo.appendChild(el('span', 's', money(r.est_day) + ' a day')); mo.appendChild(el('span', 'x', fine(r.est_day, 4) + ' a day'));
+      wh.appendChild(el('span', 'x', ' · ' + (Math.round(r.share * 1000) / 10) + '% of the side'));
+      top.appendChild(mo); top.appendChild(wh);
+      top.appendChild(el('span', 'pct x', 'now'));
       c.appendChild(top);
-      var l3 = el('div', 'l3');
+      var l3 = el('div', 'l3' + (r.pays && !r.holds && !r.cancel_ms ? ' x' : ''));
       l3.appendChild(el('span', 'tag ' + (r.pays ? 'ok' : 'warn'), r.cancel_ms ? 'Cancel sent' : r.pays ? (r.holds ? 'Holds the side' : 'Earns') : r.price > 0 ? 'Earns nothing' : 'Not scored'));
-      l3.appendChild(document.createTextNode(' ' + (r.cancel_ms ? 'at ' + clock(r.cancel_ms) + '. The exchange still lists this order · ' : r.pays && !r.holds ? '' : r.why + ' · ')
-        + 'seen for ' + dur((d.now_ms - r.first_ms) / 1000)));
+      var note = r.cancel_ms ? 'at ' + clock(r.cancel_ms) + '. The exchange still lists this order' : r.pays && !r.holds ? '' : r.why;
+      l3.appendChild(document.createTextNode(' ' + note));
+      l3.appendChild(el('span', 'x', (note ? ' · ' : '') + 'seen for ' + dur((d.now_ms - r.first_ms) / 1000)));
       c.appendChild(l3);
       // an order far behind the best price is not there to earn: it brings its side to the Target Size
-      if (!r.holds) c.appendChild(el('div', 'l3', 'Measured: ' + fine(r.earned, 6) + ' in ' + dur(r.life_s)
+      if (!r.holds) c.appendChild(el('div', 'l3 x', 'Measured: ' + fine(r.earned, 6) + ' in ' + dur(r.life_s)
         + (r.avg_day == null ? '' : ' = ' + fine(r.avg_day, 4) + ' a day on average') + ' · earned in ' + (r.life_s ? Math.round(100 * r.paid_s / r.life_s) : 0) + '% of the time'));
       var pr = r.pred || {};
-      if (!r.holds) c.appendChild(el('div', 'l3', 'Predicted for the first 24 hours: ' + (pr.day != null ? fine(pr.day, 4) + ' a day' : 'none')
+      if (!r.holds) c.appendChild(el('div', 'l3 x', 'Predicted for the first 24 hours: ' + (pr.day != null ? fine(pr.day, 4) + ' a day' : 'none')
         + (r.found ? ' (the order was there before the server started, so there is no "before")' : '')));
       if (r.exit_price != null) {
-        c.appendChild(el('div', 'l3', 'If filled: exit order at ' + pc(r.exit_price) + (r.exit_pays ? ' earns ' + fine(r.exit_est_day, 4) + ' a day' : ' earns nothing now')
+        c.appendChild(el('div', 'l3 x', 'If filled: exit order at ' + pc(r.exit_price) + (r.exit_pays ? ' earns ' + fine(r.exit_est_day, 4) + ' a day' : ' earns nothing now')
           + ' · ' + (r.flat == null ? 'no way out at once in the books' : 'out at once: ' + signed(r.flat))));
       }
-      if (r.neg) c.appendChild(el('div', 'l3', 'Negative risk: a fill ' + negWords(r.neg) + '.'));
-      if (O.on) c.appendChild(cancelButton(r));
+      if (r.neg) c.appendChild(el('div', 'l3 x', 'Negative risk: a fill ' + negWords(r.neg) + '.'));
+      if (O.on) { var cb = cancelButton(r); if (r.pays && !O.cx[r.id] && !r.cancel_ms) cb.className += ' x'; c.appendChild(cb); }
       c.addEventListener('click', function () { openBook(r.s, null, { side: r.side }); });
       frag.appendChild(c);
     });
-    if (!d.orders.length) frag.appendChild(el('div', 'empty', d.read_at_ms ? 'You have no open orders.' : 'No data yet.'));
+    if (!list.length) frag.appendChild(el('div', 'empty', !d.read_at_ms ? 'No data yet.' : d.orders.length ? 'All your orders are beside shares that you own. They are on the Shares page.' : 'You have no open orders.'));
     $('mine').replaceChildren(frag);
 
     frag = document.createDocumentFragment();
@@ -1021,15 +1047,27 @@
     $('mcalib').replaceChildren(frag);
 
     frag = document.createDocumentFragment();
+    var ps = d.paid_sum;
+    if (ps && (ps.paid >= 0.005 || ps.pending >= 0.005)) {          // what the exchange has paid, and the part of it for tax
+      var tx = el('div', 'spot'), three = el('div', 'three');
+      [[money(ps.paid), 'Paid to you'], [money(ps.tax), 'Set aside for tax (' + Math.round(ps.tax_rate * 100) + '%)'], [money(ps.paid - ps.tax), 'Yours after tax']].forEach(function (x) {
+        var cell = el('div'); cell.appendChild(el('b', '', x[0])); cell.appendChild(el('span', '', x[1])); three.appendChild(cell);
+      });
+      tx.appendChild(three);
+      if (ps.pending >= 0.005) tx.appendChild(el('div', 'l3', 'Not paid yet: ' + money(ps.pending) + '. Its part for tax will be ' + money(ps.pending * ps.tax_rate) + '.'));
+      frag.appendChild(tx);
+    }
     (S.dAll ? d.days : d.days.slice(0, 3)).forEach(function (day) {
       var row = el('div', 'spot'), top = el('div', 'top');
       top.appendChild(el('b', '', dayName(day.day) + (day.open ? ' (not complete)' : '')));
-      top.appendChild(el('span', 'money', day.paid == null ? 'not posted' : 'paid ' + fine(day.paid, 4)));
-      top.appendChild(el('span', 'what', 'measured ' + fine(day.est, 6) + ' in ' + day.hours + ' of 24 hours'));
-      top.appendChild(el('span', 'pct', day.ratio == null ? '' : 'paid ÷ measured: ' + Math.round(day.ratio * 100) + '%'));
+      var dm = el('span', 'money'), dw = el('span', 'what');
+      dm.appendChild(el('span', 's', day.paid == null ? 'not posted' : 'paid ' + money(day.paid))); dm.appendChild(el('span', 'x', day.paid == null ? 'not posted' : 'paid ' + fine(day.paid, 4)));
+      dw.appendChild(el('span', 's', 'measured ' + money(day.est))); dw.appendChild(el('span', 'x', 'measured ' + fine(day.est, 6) + ' in ' + day.hours + ' of 24 hours'));
+      top.appendChild(dm); top.appendChild(dw);
+      top.appendChild(el('span', 'pct x', day.ratio == null ? '' : 'paid ÷ measured: ' + Math.round(day.ratio * 100) + '%'));
       row.appendChild(top);
       var posted = day.markets.filter(function (m) { return m.paid != null; }).length;
-      if (day.markets.length) row.appendChild(el('div', 'l3', posted + ' of ' + day.markets.length + ' markets posted'
+      if (day.markets.length) row.appendChild(el('div', 'l3 x', posted + ' of ' + day.markets.length + ' markets posted'
         + (day.paid != null && day.est_posted != null ? ' · measured for the posted markets ' + fine(day.est_posted, 6) : '')));
       var box = el('div', 'l3');
       box.hidden = true;
@@ -1052,8 +1090,8 @@
 
     frag = document.createDocumentFragment();
     var words = { placed: 'Placed', found: 'Found at the start', changed: 'Changed', left: 'Left the list', cancelled: 'Cancelled', filled: 'Filled', tap: 'Order' };
-    d.events.forEach(function (e) {
-      var row = el('div', 'row trade tapped'), over = e.kind === 'left' || e.kind === 'cancelled' || e.kind === 'filled';
+    d.events.forEach(function (e, i) {
+      var row = el('div', 'row trade tapped' + (i >= 10 ? ' x' : '')), over = e.kind === 'left' || e.kind === 'cancelled' || e.kind === 'filled';
       row.appendChild(el('div', 't', clock(e.ms)));
       var nm = el('div', 'name', (words[e.kind] || e.kind) + ': ' + lab(e.s)[1] + ' ');
       nm.appendChild(el('small', '', (e.side === 'bid' ? 'bid ' : 'ask ') + pc(e.price) + ' · ' + shares(e.qty) + (e.of > e.qty ? ' of ' + shares(e.of) : '') + (e.was ? ' (was ' + e.was + ')' : '') + (e.note ? '. ' + e.note : '')));
@@ -1074,7 +1112,7 @@
       if (String(e && e.message) === 'HTTP 404') $('hlead').textContent = 'Your shares are not on. The server shows them only when a page key (DASH_PASSWORD) is set and the exchange keys are set.';
     });
   }
-  function loose(n) { $('hcount').hidden = !n; $('hcount').textContent = n || ''; }
+  function loose(n) { if (S.actN != null) n = S.actN; $('hcount').hidden = !n; $('hcount').textContent = n || ''; }
   function exact(x) { return x >= 1000 ? Math.round(x).toLocaleString('en-US') : String(Math.round(x * 100) / 100); }
   function plus(x) { return (x <= -0.005 ? '\u2212' : '+') + money(Math.abs(x)); }
   function sure(w) { return w.avg_day == null ? w.est_day : Math.min(w.avg_day, w.est_day); }     // the reward, as on "Where to rest"
@@ -1084,39 +1122,74 @@
     b.type = 'button'; b.disabled = !O.on;
     b.appendChild(el('b', '', now ? (r.long ? 'Sell ' : 'Buy back ') + (w.qty < r.free || w.qty < r.qty ? exact(w.qty) + ' ' : '') + 'now at ' + pc(w.price)
       : (k === 'pair' ? 'Other party: ' : 'Exit order: ') + word(w) + exact(w.qty) + ' at ' + pc(w.price)));
-    b.appendChild(el('span', '', now ? (w.gain == null ? 'You get ' + money(w.usd) + ', the fee is off' : plus(w.gain) + ', the fee included')
-      : (w.gain == null ? (k === 'pair' ? 'Out' : 'You get ' + money(w.usd)) : plus(w.gain)) + ' when it fills · ' + (pay >= 0.00005 ? 'earns ' + fine(pay, 4) + ' a day' : 'earns nothing now')));
+    var sub = el('span', '', now ? (w.gain == null ? 'You get ' + money(w.usd) + ', the fee is off' : plus(w.gain) + ', the fee included')
+      : (w.gain == null ? (k === 'pair' ? 'Out' : 'You get ' + money(w.usd)) : plus(w.gain)) + ' when it fills');
+    if (!now) { var ex = el('span', 'x', ' · ' + (pay >= 0.00005 ? 'earns ' + fine(pay, 4) + ' a day' : 'earns nothing now')); ex.style.display = 'inline'; sub.appendChild(ex); }
+    b.appendChild(sub);
     b.addEventListener('click', function (e) { e.stopPropagation(); quick(r, w, now); });
     return b;
   }
+  // Owner, 2026-12-29: "there needs to be a new way of communicating what is happening with my shares". Each holding says: the gain
+  // or the loss against what he paid, what its order does (earns, or waits away from the market), and the one best thing to do.
+  function gainOf(r) {                            // against what he paid, at the middle of the book
+    if (r.paid == null || (r.bid == null && r.ask == null)) return null;
+    var mid = r.bid != null && r.ask != null ? (r.bid + r.ask) / 2 : r.bid != null ? r.bid : r.ask;
+    return (r.long ? mid - r.paid : r.paid - mid) * r.qty;
+  }
+  function stateOf(r) {
+    if (!r.known || r.worth < 1) return 'small';
+    if (r.free > 0.005) return 'act';
+    return r.orders.some(function (o) { return o.pays && o.est_day >= 0.005; }) ? 'sell' : 'wait';      // less than a cent a day is waiting
+  }
   function ownRow(r) {
-    var c = el('div', 'spot'), top = el('div', 'pair'), low = el('div', 'pair'), nm = el('b', '', r.name + ' ');
-    nm.appendChild(el('small', '', r.group));
-    top.appendChild(nm); top.appendChild(el('span', 'money', (r.long ? '' : 'short ') + exact(r.qty)));
-    low.appendChild(el('span', 'what', [r.paid == null ? '' : (r.long ? 'Paid ' : 'Sold at ') + pc(r.paid), r.bid == null ? '' : 'bid ' + pc(r.bid), r.ask == null ? '' : 'ask ' + pc(r.ask)].filter(Boolean).join(' · ')));
-    low.appendChild(el('span', 'pct', 'worth ' + money(r.worth)));
+    var c = el('div', 'spot'), top = el('div', 'pair'), low = el('div', 'pair'), g = gainOf(r), out = r.long ? r.bid : r.ask;
+    var nm = el('b', '', (r.group === 'States' ? r.name.replace('Democrat', 'Dem').replace('Republican', 'Rep') : r.name) + ' ');
+    nm.appendChild(el('small', '', SHORT[r.group] == null ? r.group : SHORT[r.group]));
+    top.appendChild(nm); top.appendChild(el('span', 'money' + (g == null ? '' : g <= -0.005 ? ' neg' : g >= 0.005 ? ' pos' : ''), g == null ? money(r.worth) : plus(g)));
+    low.appendChild(el('span', 'what', [(r.long ? '' : 'Short ') + shares(r.qty) + ' shares', r.paid == null ? '' : (r.long ? 'paid ' : 'sold at ') + pc(r.paid), out == null ? '' : 'now ' + pc(out)].filter(Boolean).join(' · ')));
+    low.appendChild(el('span', 'pct', 'worth ' + (r.worth >= 10 ? '$' + Math.round(r.worth).toLocaleString('en-US') : money(r.worth))));
     c.appendChild(top); c.appendChild(low);
     if (!r.known) { c.appendChild(el('div', 'l3', 'The recorder does not watch this market. Use the app of the exchange.')); return c; }
-    if (r.locked > 0) c.appendChild(el('div', 'l3', exact(r.locked) + ' locked in: you are short ' + r.other.name + ' too, and at most one party can win.'));
+    if (r.locked > 0) c.appendChild(el('div', 'l3 x', exact(r.locked) + ' locked in: you are short ' + r.other.name + ' too, and at most one party can win.'));
+    if (r.free > 0.005) {
+      var nl = el('div', 'l3'); nl.appendChild(el('span', 'tag bad', 'No exit order'));
+      nl.appendChild(document.createTextNode(r.free < r.qty - 0.005 ? ' for ' + exact(r.free) + ' of them' : '')); c.appendChild(nl);
+    }
     r.orders.forEach(function (o) {
       var there = o.s !== r.s, best = there ? r.other.ask : r.long ? r.ask : r.bid, off = best == null ? 0 : Math.abs(o.price - best), l = el('div', 'l3');
-      l.appendChild(el('span', 'tag ' + (o.pays ? 'ok' : 'warn'), (there ? 'Other party' : 'Exit order') + ' rests'));
-      l.appendChild(document.createTextNode(' ' + word(o) + exact(o.qty) + ' at ' + pc(o.price) + (there ? ' on ' + r.other.name : '') + ' · ' + (o.pays ? 'earns ' + fine(o.est_day, 4) + ' a day' : 'earns nothing: ' + o.why) + (off > 0.0005 ? ' · ' + pc(off) + ' behind the best price' : '')));
+      var earns = o.pays && o.est_day >= 0.005;
+      l.appendChild(el('span', 'tag ' + (earns ? 'ok' : 'warn'), earns ? 'Earns' : 'Waits'));
+      l.appendChild(document.createTextNode(' ' + (there ? 'Other party: ask ' : r.long ? 'Sell order: ' : 'Buy-back order: ') + exact(o.qty) + ' at ' + pc(o.price) + (there ? ' on ' + r.other.name : '')
+        + (earns ? ' · ' + money(o.est_day) + ' a day' : off > 0.0005 ? ' · ' + pc(off) + (o.side === 'ask' ? ' above' : ' below') + ' the market' : o.pays ? ' · earns less than 1¢ a day' : ' · earns nothing')));
+      l.appendChild(el('span', 'x', o.pays ? ' (' + fine(o.est_day, 4) + ' a day)' : ' · ' + o.why));
       c.appendChild(l);
-      if (O.on) c.appendChild(cancelButton({ id: o.id, s: o.s }));
+      if (O.on) { var cb = cancelButton({ id: o.id, s: o.s }); if (!O.cx[o.id] && (earns || !(r.better || r.best === 'now'))) cb.className += ' x'; c.appendChild(cb); }
+    });
+    (r.adds || []).forEach(function (o) {             // an order on the side of his shares: a fill makes the holding larger
+      var l = el('div', 'l3'); l.appendChild(el('span', 'tag', 'Adds'));
+      l.appendChild(document.createTextNode(' Another ' + word(o) + exact(o.qty) + ' at ' + pc(o.price) + (o.pays ? ' · ' + money(o.est_day) + ' a day' : ' · earns nothing')));
+      c.appendChild(l);
+      if (O.on) { var cb = cancelButton({ id: o.id, s: o.s }); if (o.pays && !O.cx[o.id]) cb.className += ' x'; c.appendChild(cb); }
     });
     if (r.better) {
       var bw = r[r.better], bl = el('div', 'l3');
       bl.appendChild(el('span', 'tag warn', 'Better now'));
-      bl.appendChild(document.createTextNode(' ' + word(bw) + exact(bw.qty) + ' at ' + pc(bw.price) + (r.better === 'pair' ? ' on ' + r.other.name : '') + ': ' + (bw.gain == null ? '' : plus(bw.gain) + ' when it fills, ') + (sure(bw) >= 0.00005 ? 'earns ' + fine(sure(bw), 4) + ' a day' : 'earns nothing now') + '. Cancel the order above first.'));
+      bl.appendChild(document.createTextNode(' ' + (r.better === 'pair' ? 'an ask of ' : r.long ? 'a sell order of ' : 'a buy-back order of ') + exact(bw.qty) + ' at ' + pc(bw.price) + (r.better === 'pair' ? ' on ' + r.other.name : '') + (bw.gain == null ? '' : ': ' + plus(bw.gain) + ' when it fills')));
+      bl.appendChild(el('span', 'x', ', ' + (sure(bw) >= 0.00005 ? 'earns ' + fine(sure(bw), 4) + ' a day' : 'earns nothing now')));
+      bl.appendChild(document.createTextNode('. Cancel the order above first.'));
       c.appendChild(bl);
     }
-    var can = { rest: r.rest && r.free > 0, pair: r.pair && r.free > 0, now: r.now && r.now.qty > 0 && !r.now.thin && !r.now.in_way.length };
-    ['rest', 'pair', 'now'].sort(function (a, b) { return (b === r.best) - (a === r.best); }).forEach(function (k) { if (can[k]) c.appendChild(wayButton(r, k, k === r.best)); });
+    var can = { rest: r.rest && r.free > 0, pair: r.pair && r.free > 0, now: r.now && r.now.qty > 0 && !r.now.thin && !r.now.in_way.length }, first = true;
+    ['rest', 'pair', 'now'].sort(function (a, b) { return (b === r.best) - (a === r.best); }).forEach(function (k) {
+      if (!can[k]) return;
+      var wb = wayButton(r, k, k === r.best);
+      if (!first) wb.className += ' x';            // the simple view has the one best way
+      first = false; c.appendChild(wb);
+    });
     if (r.now && !can.now && r.locked < r.qty) {
       var w = r.now.in_way[0], at = pc(r.now.price), what = w ? 'your own ' + word(w) + 'for ' + exact(w.qty) + ' at ' + pc(w.price) + ' is in the way. Cancel it first.'
         : r.now.thin ? 'only ' + exact(r.now.size) + (r.long ? ' bid' : ' offered') + ' there.' : 'cancel your exit order first.';
-      c.appendChild(el('div', 'l3', (r.long ? 'To sell' : 'To buy back') + ' now at ' + at + ': ' + what + (r.best === 'now' ? ' It is the better choice now.' : '')));
+      c.appendChild(el('div', 'l3' + (r.best === 'now' ? '' : ' x'), (r.long ? 'To sell' : 'To buy back') + ' now at ' + at + ': ' + what + (r.best === 'now' ? ' It is the better choice now.' : '')));
     }
     c.addEventListener('click', function () { openBook(r.s, function (box) { ownFacts(box, r); }, r.rest && r.free > 0 ? r.rest : { side: r.side }); });
     return c;
@@ -1143,18 +1216,47 @@
   function drawOwn(d) {
     S.own = d;
     var lead = $('hlead'), frag = document.createDocumentFragment(), n = d.rows.length;
-    loose(d.rows.filter(function (r) { return r.free > 0; }).length);
     lead.replaceChildren();
+    $('fshares').hidden = !n || !d.read_at_ms;
     if (!d.read_at_ms) lead.textContent = d.error || 'Waiting for the first read of your shares.';
     else {
-      if (n) lead.appendChild(el('b', '', money(d.in_shares) + ' in shares'));
-      lead.appendChild(document.createTextNode((n ? '' : 'You have no shares now') + (d.free_usd == null ? '' : ' · ' + money(d.free_usd) + ' free') + '. Read at ' + clock(d.read_at_ms) + '.' + (d.error ? ' ' + d.error : '')));
+      var by = { act: [], wait: [], sell: [], small: [] }, tot = 0, gains = {};
+      d.rows.forEach(function (r) { var g = gainOf(r); gains[r.s] = g == null ? 0 : g; tot += gains[r.s]; by[stateOf(r)].push(r); });
+      var redo = S.actN !== by.act.length;
+      S.actN = by.act.length; loose(S.actN);
+      if (redo && S.fix) drawFix(S.fix);          // the Summary counts the same holdings
+      // the Summary says it in one line
+      var fs = [document.createTextNode('Shares worth '), el('b', '', money(d.in_shares))];
+      if (Math.abs(tot) >= 0.005) fs.push(document.createTextNode(' · '), el('b', tot < 0 ? 'neg' : 'pos', (tot < 0 ? 'down ' : 'up ') + money(Math.abs(tot))));
+      if (by.act.length) fs.push(document.createTextNode(' · ' + by.act.length + (by.act.length === 1 ? ' needs' : ' need') + ' an exit order'));
+      $('fshares').replaceChildren.apply($('fshares'), fs);
+      if (n) {
+        lead.appendChild(el('b', '', money(d.in_shares) + ' in shares'));
+        if (Math.abs(tot) >= 0.005) { lead.appendChild(document.createTextNode(' · ')); lead.appendChild(el('b', tot < 0 ? 'neg' : 'pos', (tot < 0 ? 'down ' : 'up ') + money(Math.abs(tot)))); }
+      }
+      lead.appendChild(document.createTextNode((n ? '' : 'You have no shares now') + (d.free_usd == null ? '' : ' · ' + money(d.free_usd) + ' free')));
+      lead.appendChild(el('span', 'x', '. Read at ' + clock(d.read_at_ms) + '.'));
+      if (d.error) lead.appendChild(document.createTextNode(' ' + d.error));
+      var group = function (title, side, list, extra) {
+        if (!list.length) return;
+        var h = el('h2', extra ? 'x' : '', title), k = el('div', 'card' + (extra ? ' x' : ''));
+        if (side) h.appendChild(el('span', '', side));
+        list.forEach(function (r) { k.appendChild(ownRow(r)); });
+        frag.appendChild(h); frag.appendChild(k);
+      };
+      var sum = function (list) { return list.reduce(function (a, r) { return a + gains[r.s]; }, 0); };
+      var earn = by.sell.reduce(function (a, r) { return a + r.orders.reduce(function (b, o) { return b + (o.pays ? o.est_day : 0); }, 0); }, 0);
+      by.wait.sort(function (a, b) { return gains[a.s] - gains[b.s]; });            // the largest loss first
+      group('Needs an exit order', by.act.length + (by.act.length === 1 ? ' holding' : ' holdings'), by.act);
+      group('Waits for its price', by.wait.length ? plus(sum(by.wait)) + ' now · earns nothing' : '', by.wait);
+      group('Sells and earns', money(earn) + ' a day', by.sell);
+      group('Small or not watched', '', by.small, true);
+      if (by.small.length) frag.appendChild(el('p', 'lead s', by.small.length + (by.small.length === 1 ? ' small holding' : ' small holdings') + ', worth ' + money(by.small.reduce(function (a, r) { return a + r.worth; }, 0)) + ' together, ' + (by.small.length === 1 ? 'is' : 'are') + ' not shown.'));
     }
     moneyLine($('hmoney'), n ? d.money : null, null, false);
-    d.rows.forEach(function (r) { frag.appendChild(ownRow(r)); });
-    if (!n) frag.appendChild(el('div', 'empty', d.read_at_ms ? 'When an order fills, its shares are here.' : 'No data yet.'));
+    if (!n) { var k0 = el('div', 'card'); k0.appendChild(el('div', 'empty', d.read_at_ms ? 'When an order fills, its shares are here.' : 'No data yet.')); frag.appendChild(k0); }
     $('held').replaceChildren(frag);
-    $('hfoot').textContent = n ? 'The filled button is the best choice now, by expected value: the reward and the price of an order that rests, against the money that you get at once. A trade at once pays the fee of the exchange. Nothing goes out before your second tap. These are estimates.' : '';
+    $('hfoot').textContent = n ? 'The gain or the loss is against what you paid, at the middle price now. "Waits": the order is away from the market, so it earns nothing until the price comes back. The filled button is the best choice now, by expected value: the reward and the price of an order that rests, against the money that you get at once. A trade at once pays the fee of the exchange. Nothing goes out before your second tap. These are estimates.' : '';
   }
 
   // ---- recommended: what earns less than before, and what to do (recorder/drops.py) ----
@@ -1171,20 +1273,24 @@
   }
   function fixRow(r) {
     var c = el('div', 'spot'), top = el('div', 'pair'), low = el('div', 'pair'), nm = el('b', '', (r.group === 'States' ? r.name.replace('Democrat', 'Dem').replace('Republican', 'Rep') : r.name) + ' ');
-    var lost = r.was - r.now, w = el('p', 'why'), again = r.state === 'back' && !r.starts, tag;     // "starts": somebody's shares come and go
+    var lost = r.was - r.now, w = el('p', 'why x'), again = r.state === 'back' && !r.starts, tag;     // "starts": somebody's shares come and go
     nm.appendChild(el('small', '', SHORT[r.group] == null ? r.group : SHORT[r.group]));
     top.appendChild(nm);
     top.appendChild(el('span', 'money' + (lost >= 0.005 && !again ? ' neg' : ''), again ? money(r.now) + ' a day' : lost >= 0.005 ? '\u2212' + money(lost) + ' a day' : r.state === 'spare' ? money(r.money) : '$0 a day'));
     low.appendChild(el('span', 'what', r.orders.map(function (o) { return (o.side === 'bid' ? 'Bid ' : 'Ask ') + exact(o.qty) + ' at ' + pc(o.price); }).join(' · ')));
-    if (!again && r.was >= 0.005) low.appendChild(el('span', 'pct', money(r.was) + ' \u2192 ' + (r.now >= 0.005 ? money(r.now) : '$0')));
+    if (!again && r.was >= 0.005) low.appendChild(el('span', 'pct x', money(r.was) + ' \u2192 ' + (r.now >= 0.005 ? money(r.now) : '$0')));
     c.appendChild(top); c.appendChild(low);
     tag = r.starts ? ['warn', 'Starts and stops'] : r.state === 'stopped' ? ['bad', 'Earns nothing since ' + hm(r.since_ms)] : r.state === 'gone' ? ['warn', 'Gone at ' + hm(r.since_ms)] : r.state === 'back' ? ['ok', 'Earns again'] : r.state === 'spare' ? ['warn', 'Not needed now'] : r.state === 'worn' ? ['warn', 'Earns less than its fills cost'] : ['warn', 'Earns less'];
     c.appendChild(el('div', 'l3')).appendChild(el('span', 'tag ' + tag[0], tag[1]));
     if (r.why) { w.textContent = r.why; c.appendChild(w); }
-    if (r.say) c.appendChild(el('p', 'say', r.say));
+    if (r.say) c.appendChild(el('p', 'say x', r.say));
     r.fix.forEach(function (f) {
       var b = el('button', 'way go'); b.type = 'button'; b.disabled = !O.on;
-      b.appendChild(el('b', '', f.title)); b.appendChild(el('span', '', f.sub));
+      var cut = String(f.sub || '').split(' · '), k = 0, sub;                 // the simple view stops at what the fix brings
+      while (k < cut.length - 1 && cut[k].indexOf('a day more') < 0) k += 1;
+      sub = el('span', '', cut.slice(0, k + 1).join(' · '));
+      if (k + 1 < cut.length) { var ex = el('span', 'x', ' · ' + cut.slice(k + 1).join(' · ')); ex.style.display = 'inline'; sub.appendChild(ex); }
+      b.appendChild(el('b', '', f.title)); b.appendChild(sub);
       b.addEventListener('click', function (e) { e.stopPropagation(); start(r.s, function (box) { fixFacts(box, r); }, f, false, f['do'] === 'move' ? f.id : ''); });
       c.appendChild(b);
     });
@@ -1225,14 +1331,14 @@
     $('fnow').replaceChildren(document.createTextNode(money(d.est_day) + ' '), el('small', '', 'a day now'));
     $('fdelta').textContent = real ? 'Down ' + money(down) + ' a day' : 'No drop now';
     $('fdelta').className = 'delta ' + (real ? 'neg' : 'good');
-    $('flead').textContent = (d.best_day == null ? '' : 'Best 15 minutes of the past 6 hours: ' + money(d.best_day) + ' a day, at ' + hm(d.best_ms) + '. ')
-      + d.earning + ' of ' + d.orders + ' orders earn.' + (d.ok ? '' : ' The data is not fresh, so nothing is judged now.') + (d.error ? ' ' + d.error : '');
+    $('flead').replaceChildren(el('span', 'x', (d.best_day == null ? '' : 'Best 15 minutes of the past 6 hours: ' + money(d.best_day) + ' a day, at ' + hm(d.best_ms) + '. ')
+      + d.earning + ' of ' + d.orders + ' orders earn.'), document.createTextNode((d.ok ? '' : ' The data is not fresh, so nothing is judged now.') + (d.error ? ' ' + d.error : '')));
     var can = d.rows.filter(function (r) { return r.fix.length || r.own; }), again = d.rows.filter(function (r) { return r.state === 'back' && can.indexOf(r) < 0; });
     var spare = d.rows.filter(function (r) { return r.state === 'spare'; });
     var not = d.rows.filter(function (r) { return can.indexOf(r) < 0 && r.state !== 'back' && r.state !== 'spare'; }), sum = can.reduce(function (a, r) { return a + r.gain; }, 0);
-    function group(title, side, list) {
+    function group(title, side, list, extra) {             // extra: a group with nothing to do, for "Show more detail" only
       if (!list.length) return;
-      var h = el('h2', '', title), k = el('div', 'card');
+      var h = el('h2', extra ? 'x' : '', title), k = el('div', 'card' + (extra ? ' x' : ''));
       if (side) h.appendChild(el('span', '', side));
       list.forEach(function (r) { k.appendChild(fixRow(r)); });
       frag.appendChild(h); frag.appendChild(k);
@@ -1241,18 +1347,19 @@
     group('You can cancel', money(spare.reduce(function (a, r) { return a + r.money; }, 0)) + ' in orders', spare);
     var old = d.old || [];
     group('Old orders to cancel', '', old);
-    group('You cannot fix', '', not);
-    group('Earns again', '', again);
+    group('You cannot fix', '', not, true);
+    group('Earns again', '', again, true);
+    if (not.length) frag.appendChild(el('p', 'lead s', not.length + (not.length === 1 ? ' more order earns' : ' more orders earn') + ' less, with nothing to fix.'));
     var rest = [];
     if (d.yours) rest.push('You cancelled your order' + (d.yours === 1 ? '' : 's') + ' on ' + d.yours + (d.yours === 1 ? ' side: ' : ' sides: ') + '\u2212' + money(d.yours_day) + ' a day.');
     if (d.rows.length > spare.length && Math.abs(d.other_day) >= 0.05) rest.push('Small changes in your other orders: ' + (d.other_day > 0 ? '\u2212' : '+') + money(Math.abs(d.other_day)) + ' a day together.');
-    if (d.rows.length === spare.length && d.ok) rest.unshift(d.orders ? 'There is nothing to fix now.' : 'You have no open orders.');
-    if (rest.length) frag.appendChild(el('p', 'lead', rest.join(' ')));
-    var more = (d.loose || 0) - can.filter(function (r) { return r.own; }).length;       // those have their button above
+    if (d.rows.length === spare.length && d.ok) frag.appendChild(el('p', 'lead', d.orders ? 'There is nothing to fix now.' : 'You have no open orders.'));
+    if (rest.length) frag.appendChild(el('p', 'lead x', rest.join(' ')));
+    var more = (S.actN != null ? S.actN : d.loose || 0) - can.filter(function (r) { return r.own; }).length;       // those have their button above
     if (more > 0) {
-      var b = el('button', 'cx', more + (more === 1 ? ' holding has' : ' holdings have') + ' no exit order. Open the Shares tab'); b.type = 'button';
-      b.addEventListener('click', function () { setTab('own'); });
-      frag.appendChild(b);
+      var b = el('button', 'cx', more + (more === 1 ? ' holding has' : ' holdings have') + ' no exit order. Open Shares'); b.type = 'button';
+      b.addEventListener('click', function () { setTab('own'); window.scrollTo(0, 0); });
+      frag.insertBefore(b, frag.firstChild);       // shares with no order come first
     }
     box.replaceChildren(frag);
   }
@@ -1261,11 +1368,13 @@
     S.tab = name;
     ['fix', 'rest', 'live', 'mine', 'own'].forEach(function (k) {
       $('tab-' + k).hidden = k !== name;
+      if (k === 'live') return;                    // the recorder's own page has no tab: its button is under "Show more detail"
       $('tabb-' + k).className = k === name ? 'on' : '';
       $('tabb-' + k).setAttribute('aria-selected', k === name ? 'true' : 'false');
     });
     if (!S.fails) $('sub').hidden = name !== 'live';
-    if (name === 'fix') getFix(); else if (name === 'rest') getSpots(); else if (name === 'mine') getMine(); else if (name === 'own') getOwn(); else layout();
+    $('paid').hidden = name !== 'fix' || !$('paid').firstChild;
+    if (name === 'fix') { getFix(); getMine(); getOwn(); } else if (name === 'rest') getSpots(); else if (name === 'mine') getMine(); else if (name === 'own') getOwn(); else layout();
   }
   function press(id, on) { $(id).className = on ? 'on' : ''; $(id).setAttribute('aria-pressed', on ? 'true' : 'false'); }
 
@@ -1306,8 +1415,8 @@
     if (S.open && d.markets[S.open]) book();
     if (S.tab === 'fix' && !S.fixBusy && Date.now() - S.fixAt > 5000) getFix();
     if (S.tab === 'rest' && !S.spotsBusy && Date.now() - S.spotsAt > 5000) getSpots();
-    if (S.tab === 'mine' && !S.mineBusy && Date.now() - S.mineAt > 10000) getMine();
-    if (S.tab === 'own' && !S.ownBusy && Date.now() - S.ownAt > 5000) getOwn();
+    if ((S.tab === 'mine' || S.tab === 'fix') && !S.mineBusy && Date.now() - S.mineAt > 10000) getMine();       // the Summary has the paid days
+    if ((S.tab === 'own' || S.tab === 'fix') && !S.ownBusy && Date.now() - S.ownAt > (S.tab === 'own' ? 5000 : 15000)) getOwn();       // the Summary has one line on the shares
   }
   function tick() {
     S.timer = null;
@@ -1351,12 +1460,22 @@
     $('pause').className = S.paused ? 'on' : '';
     if (S.paused) $('state').textContent = 'Paused'; else plan(0);
   });
+  function fullWord() { $('fullb').textContent = document.body.classList.contains('full') ? 'Show less detail' : 'Show more detail'; }
+  try { if (localStorage.getItem('rec_full') === '1') document.body.classList.add('full'); } catch (e) {}
+  fullWord();
+  $('fullb').addEventListener('click', function () {
+    var on = document.body.classList.toggle('full');
+    try { localStorage.setItem('rec_full', on ? '1' : '0'); } catch (e) {}
+    fullWord();
+  });
   $('tabb-fix').addEventListener('click', function () { setTab('fix'); });
   $('tabb-rest').addEventListener('click', function () { setTab('rest'); });
-  $('tabb-live').addEventListener('click', function () { setTab('live'); });
+  $('golive').addEventListener('click', function () { setTab('live'); window.scrollTo(0, 0); });
+  $('fshares').addEventListener('click', function () { setTab('own'); window.scrollTo(0, 0); });
+  $('k-mine').addEventListener('click', function () { S.withMine = !S.withMine; press('k-mine', S.withMine); drawSpots(); });
   $('tabb-mine').addEventListener('click', function () { setTab('mine'); });
   $('tabb-own').addEventListener('click', function () { setTab('own'); });
-  $('paid').addEventListener('click', function () { setTab('mine'); window.scrollTo(0, 0); });
+  $('paid').addEventListener('click', function () { setTab('fix'); $('mpaidh').scrollIntoView(); });
   ['bid', 'ask', 'bundle'].forEach(function (k) {
     $('r-' + k).addEventListener('click', function () { S.rside = k; S.rAll = false; try { localStorage.setItem('rec_side', k); } catch (e) {} drawSpots(); });
   });
